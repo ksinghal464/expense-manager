@@ -40,6 +40,8 @@ export type ActivityFilter = {
 
 export type ActivityState = ActivityFilter & {
   q?: string;
+  /** Also list transactions on closed cards. */
+  closed?: boolean;
   /** 0-based list page. */
   page?: number;
 };
@@ -107,6 +109,7 @@ export function parseRoute(pathname: string, search: string): Route {
     activity.to = decodeInstant(qs.get('to'));
     activity.label = str('label');
     activity.q = str('q');
+    activity.closed = qs.get('closed') === '1';
     const p = Number(qs.get('p'));
     if (Number.isInteger(p) && p > 1) activity.page = p - 1;
     for (const k of Object.keys(activity) as (keyof ActivityState)[]) {
@@ -143,6 +146,7 @@ export function routeUrl(r: Route): string {
     if (a.to) qs.set('to', encodeInstant(a.to));
     if (a.label) qs.set('label', a.label);
     if (a.q) qs.set('q', a.q);
+    if (a.closed) qs.set('closed', '1');
     if (a.page && a.page > 0) qs.set('p', String(a.page + 1));
   }
   if (r.tx) {

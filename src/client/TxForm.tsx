@@ -173,8 +173,9 @@ export function TxForm({
   }, [id, refundOf]);
 
   const accountMethods = useMemo(
-    () => methods.filter((m) => m.account_id === accountId),
-    [methods, accountId]
+    // Closed cards are offered only when already chosen (editing an old entry).
+    () => methods.filter((m) => m.account_id === accountId && (m.is_active || m.id === methodId)),
+    [methods, accountId, methodId]
   );
   useEffect(() => {
     // Don't auto-pick a method; just clear it if it no longer belongs to the
@@ -183,8 +184,9 @@ export function TxForm({
   }, [accountId, accountMethods]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toAccountMethods = useMemo(
-    () => methods.filter((m) => m.account_id === toAccountId),
-    [methods, toAccountId]
+    () =>
+      methods.filter((m) => m.account_id === toAccountId && (m.is_active || m.id === toMethodId)),
+    [methods, toAccountId, toMethodId]
   );
   useEffect(() => {
     if (!toAccountMethods.some((m) => m.id === toMethodId)) setToMethodId('');
@@ -461,6 +463,7 @@ export function TxForm({
               {accountMethods.map((m: PaymentMethod) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
+                  {m.is_active ? '' : ' (closed)'}
                 </option>
               ))}
             </select>
@@ -475,6 +478,7 @@ export function TxForm({
               {toAccountMethods.map((m: PaymentMethod) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
+                  {m.is_active ? '' : ' (closed)'}
                 </option>
               ))}
             </select>
@@ -507,6 +511,7 @@ export function TxForm({
               {accountMethods.map((m: PaymentMethod) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
+                  {m.is_active ? '' : ' (closed)'}
                 </option>
               ))}
             </select>

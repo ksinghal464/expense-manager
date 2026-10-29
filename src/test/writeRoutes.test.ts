@@ -500,3 +500,23 @@ describe('transfers', () => {
     expect(audits(out.id).map((a) => a.action)).toEqual(['delete']);
   });
 });
+
+describe('closed cards', () => {
+  it('closes and reopens a method, keeping it in bootstrap and its history intact', async () => {
+    const c = await call('POST', '/api/transactions', expense());
+    const closed = await call('PUT', '/api/payment-methods/M1', { isActive: false });
+    expect(closed.status).toBe(200);
+    expect(closed.body).toMatchObject({ id: 'M1', name: 'M1', account_id: 'A1', is_active: 0 });
+    const boot = await call('GET', '/api/bootstrap');
+    expect(boot.body.paymentMethods.find((m: any) => m.id === 'M1').is_active).toBe(0);
+    expect(row(c.body.id).payment_method_id).toBe('M1');
+    // Old entries on a closed card can still be edited.
+    expect((await call('PUT', `/api/transactions/${c.body.id}`, { note: 'x' })).status).toBe(200);
+    const audit = audits('M1').pop();
+    expect(JSON.parse(audit.after_json).is_active).toBe(0);
+    const reopened = await call('PUT', '/api/payment-methods/M1', { isActive: true });
+    expect(reopened.body.is_active).toBe(1);
+    // A rename alone leaves the state as it is.
+    expect((await call('PUT', '/api/payment-methods/M1', { name: 'Card' })).body.is_active).toBe(1);
+  });
+});

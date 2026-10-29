@@ -352,21 +352,28 @@ function CategoriesTab() {
 
 // ---------------- Payment methods ----------------
 function MethodsTab() {
-  const { accounts, methods, refresh, toast } = useStore();
+  const { accounts, methods, refresh, toast, openActivity } = useStore();
   const [editing, setEditing] = useState<PaymentMethod | null>(null);
   const [creating, setCreating] = useState(false);
+  const [showClosed, setShowClosed] = useState(false);
   const accountOptions = accounts.map((a) => ({ value: a.id, label: a.name }));
+  const closed = methods.filter((m) => !m.is_active);
+  const setActive = async (m: PaymentMethod, active: boolean) => {
+    await api.savePaymentMethod(m.id, { name: m.name, accountId: m.account_id, isActive: active });
+    refresh();
+    toast(active ? `${m.name} reopened` : `${m.name} closed — its history is kept`);
+  };
 
   return (
     <section className="card manager">
       <SectionHead
         title="Payment methods"
-        sub="Methods are grouped by the account they belong to."
+        sub="Grouped by account. Close a card you no longer use to hide it; its transactions stay."
         onAdd={() => setCreating(true)}
         addLabel="Add payment method"
       />
       {accounts.map((a) => {
-        const ms = methods.filter((m) => m.account_id === a.id);
+        const ms = methods.filter((m) => m.account_id === a.id && m.is_active);
         return (
           <div className="methodgroup" key={a.id}>
             <div className="grouptitle">
@@ -383,6 +390,13 @@ function MethodsTab() {
                 <button className="outline" onClick={() => setEditing(m)}>
                   Edit
                 </button>
+                <button
+                  className="outline"
+                  title="Hide from pickers and Activity; history and balances are kept"
+                  onClick={() => setActive(m, false)}
+                >
+                  Close
+                </button>
                 <DelBtn
                   name={m.name}
                   kind="payment method"
@@ -398,6 +412,40 @@ function MethodsTab() {
           </div>
         );
       })}
+      {closed.length > 0 && (
+        <div className="methodgroup">
+          <button
+            type="button"
+            className="grouptitle closedtoggle"
+            aria-expanded={showClosed}
+            onClick={() => setShowClosed((v) => !v)}
+          >
+            <strong>{showClosed ? '▾' : '▸'} Closed cards</strong>
+            <span>{closed.length}</span>
+          </button>
+          {showClosed &&
+            closed.map((m) => (
+              <div className="manage-row compact closedrow" key={m.id}>
+                <div className="roundicon">◌</div>
+                <div>
+                  <strong>{m.name}</strong>
+                  <span>
+                    Closed · {accounts.find((a) => a.id === m.account_id)?.name || 'No account'}
+                  </span>
+                </div>
+                <button
+                  className="outline"
+                  onClick={() => openActivity({ methodId: m.id, label: m.name })}
+                >
+                  View
+                </button>
+                <button className="outline" onClick={() => setActive(m, true)}>
+                  Reopen
+                </button>
+              </div>
+            ))}
+        </div>
+      )}
       {!accounts.length && <Empty text="Create an account before adding payment methods." />}
 
       {(creating || editing) && (

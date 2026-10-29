@@ -1905,6 +1905,18 @@ input[type='file']::file-selector-button:hover {
   background: var(--surface-hover);
 }
 
+/* closed cards (Manage > Methods) */
+.grouptitle.closedtoggle {
+  width: 100%;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+}
+.closedrow strong {
+  color: var(--text-3);
+}
+
 /* pills and segmented controls */
 .manage-tabs button:hover:not(.selected),
 .segmented button:hover:not(.selected) {

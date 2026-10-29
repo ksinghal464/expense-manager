@@ -1326,9 +1326,13 @@ async function updateMethod(env: Env, request: Request, idVal: string): Promise<
   const accountId = b['accountId'] !== undefined ? String(b['accountId']) : before.account_id;
   if (!name || !accountId) throw new HttpError(400, 'Payment method name and account are required');
   if (!(await exists(env, 'accounts', accountId))) throw new HttpError(400, 'Account not found');
-  const updated = { ...before, name, account_id: accountId, updated_at: at };
-  await env.DB.prepare('UPDATE payment_methods SET name=?,account_id=?,updated_at=? WHERE id=?')
-    .bind(name, accountId, at, idVal)
+  // isActive=false marks a closed card: hidden from pickers, history kept.
+  const isActive = b['isActive'] !== undefined ? (b['isActive'] ? 1 : 0) : before.is_active;
+  const updated = { ...before, name, account_id: accountId, is_active: isActive, updated_at: at };
+  await env.DB.prepare(
+    'UPDATE payment_methods SET name=?,account_id=?,is_active=?,updated_at=? WHERE id=?'
+  )
+    .bind(name, accountId, isActive, at, idVal)
     .run();
   await audit(env, 'payment_method', idVal, 'update', before, updated);
   return json(updated);
@@ -1798,7 +1802,8 @@ async function handleBootstrap(env: Env): Promise<Response> {
       `SELECT * FROM categories WHERE deleted_at IS NULL AND is_active=1 ORDER BY parent_id IS NOT NULL, sort_order, name`
     ).all<Row>(),
     env.DB.prepare(
-      `SELECT * FROM payment_methods WHERE deleted_at IS NULL AND is_active=1 ORDER BY account_id, name`
+      // Closed cards (is_active=0) are included so old transactions can still be filtered/edited.
+      `SELECT * FROM payment_methods WHERE deleted_at IS NULL ORDER BY account_id, name`
     ).all<Row>(),
     env.DB.prepare(
       `SELECT * FROM payees WHERE deleted_at IS NULL AND is_active=1 ORDER BY name`

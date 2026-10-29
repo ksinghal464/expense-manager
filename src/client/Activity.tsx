@@ -66,6 +66,11 @@ export function Activity() {
   const from = af.from || '';
   const to = af.to ?? null;
   const filterLabel = af.label || '';
+  const showClosed = !!af.closed;
+  const closedMethodIds = useMemo(
+    () => new Set(methods.filter((m) => !m.is_active).map((m) => m.id)),
+    [methods]
+  );
   /** Change filters and go back to the first page of results. */
   const setFilter = (patch: Partial<ActivityFilter>) => setActivity({ ...patch, page: undefined });
 
@@ -114,8 +119,13 @@ export function Activity() {
     });
 
   const accountMethods = useMemo(
-    () => (accountId ? methods.filter((m) => m.account_id === accountId) : methods),
-    [methods, accountId]
+    () =>
+      methods.filter(
+        (m) =>
+          (!accountId || m.account_id === accountId) &&
+          (m.is_active || showClosed || m.id === methodId)
+      ),
+    [methods, accountId, showClosed, methodId]
   );
   const roots = categoryRoots(categories);
 
@@ -241,8 +251,19 @@ export function Activity() {
     return { balanceById: map, overallBalance: overall };
   }, [filtered, narrowsWithinAccount, accounts]);
 
+  // Rows on closed cards are hidden unless asked for (or that card is filtered on).
+  // Balances above still include them: the money really moved.
+  const visible = useMemo(
+    () =>
+      showClosed || methodId || !closedMethodIds.size
+        ? filtered
+        : filtered.filter((t) => !t.payment_method_id || !closedMethodIds.has(t.payment_method_id)),
+    [filtered, showClosed, methodId, closedMethodIds]
+  );
+  const hiddenClosed = filtered.length - visible.length;
+
   // Limit DOM work only; balances and totals above still use every matching row.
-  const pageCount = Math.max(1, Math.ceil(filtered.length / 50));
+  const pageCount = Math.max(1, Math.ceil(visible.length / 50));
   const listPage = Math.min(af.page || 0, pageCount - 1);
   const setListPage = (p: number) => setActivity({ page: p || undefined });
 
@@ -407,7 +428,7 @@ export function Activity() {
 
       <div className="filterline">
         <span>
-          {filtered.length} entries · {narrowsWithinAccount ? 'Net' : 'Balance'}{' '}
+          {visible.length} entries · {narrowsWithinAccount ? 'Net' : 'Balance'}{' '}
           <b className={overallBalance >= 0 ? 'positive' : ''}>{money(overallBalance)}</b>
         </span>
         <div className="filtertools">
@@ -428,6 +449,22 @@ export function Activity() {
               </button>
             ))}
           </div>
+          {(closedMethodIds.size > 0 || showClosed) && (
+            <button
+              className={`outline filtersbtn${showClosed ? ' active' : ''}`}
+              aria-pressed={showClosed}
+              title={
+                showClosed
+                  ? 'Hide transactions on closed cards'
+                  : `Show transactions on closed cards${hiddenClosed ? ` (${hiddenClosed} hidden)` : ''}`
+              }
+              onClick={() =>
+                setActivity({ closed: showClosed ? undefined : true, page: undefined })
+              }
+            >
+              {showClosed ? 'Closed cards: shown' : 'Closed cards: hidden'}
+            </button>
+          )}
           <button
             className={`outline filtersbtn${advancedFilterCount ? ' active' : ''}`}
             onClick={() => setShowFilters((v) => !v)}
@@ -461,6 +498,7 @@ export function Activity() {
                 {accountMethods.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name}
+                    {m.is_active ? '' : ' (closed)'}
                   </option>
                 ))}
               </select>
@@ -563,7 +601,7 @@ export function Activity() {
       )}
 
       <section className="card activity-card">
-        {filtered.slice(listPage * 50, (listPage + 1) * 50).map((t) => (
+        {visible.slice(listPage * 50, (listPage + 1) * 50).map((t) => (
           <TxRow
             key={t.id}
             t={t}
@@ -574,7 +612,7 @@ export function Activity() {
             onOpenRef={(refId) => open({ kind: 'detail', id: refId })}
           />
         ))}
-        {!filtered.length && <Empty text="No matching transactions." />}
+        {!visible.length && <Empty text="No matching transactions." />}
         {pageCount > 1 && (
           <div className="list-pagination" role="navigation" aria-label="Activity pages">
             <button

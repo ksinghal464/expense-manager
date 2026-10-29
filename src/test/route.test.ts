@@ -39,6 +39,7 @@ describe('route', () => {
       to: istDateTimeToUTC('2026-11-01'),
       label: 'Food · October',
       q: 'swiggy dinner',
+      closed: true,
       page: 2,
     });
     const url = routeUrl(r);

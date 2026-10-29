@@ -216,7 +216,9 @@ function RuleForm({
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
-  const ms = methods.filter((m) => m.account_id === accountId);
+  const ms = methods.filter(
+    (m) => m.account_id === accountId && (m.is_active || m.id === rule?.payment_method_id)
+  );
   const descMatches = useMemo(() => {
     const q = description.trim().toLowerCase();
     if (!q) return suggestions.slice(0, 12);
