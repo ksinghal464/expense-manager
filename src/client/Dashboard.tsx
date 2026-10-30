@@ -86,6 +86,7 @@ function BreakdownCard({
   hideBalance,
   group,
   dashboard,
+  hiddenIds,
 }: {
   title: string;
   emptyNoun: string;
@@ -111,6 +112,8 @@ function BreakdownCard({
   /** Group flat rows into expandable parent/child rows (category card). */
   group?: (rows: CategoryTotal[]) => CategoryGroup[];
   dashboard: DashboardData | null;
+  /** Row ids to leave out (closed cards in the payment-method card). */
+  hiddenIds?: Set<string>;
 }) {
   const { openActivity } = useStore();
   const [key, setKey] = useState<string>('month');
@@ -153,7 +156,8 @@ function BreakdownCard({
             : type === 'balance'
               ? await mergeBalance(fetcher, from, to, accountFilter || undefined, controller.signal)
               : await fetcher(from, to, accountFilter || undefined, type, controller.signal);
-        if (!controller.signal.aborted) setData(rows);
+        if (!controller.signal.aborted)
+          setData(hiddenIds ? rows.filter((d) => !d.id || !hiddenIds.has(d.id)) : rows);
       } catch (e) {
         if (!controller.signal.aborted)
           setError(e instanceof Error ? e.message : 'Unable to load breakdown');
@@ -163,7 +167,7 @@ function BreakdownCard({
     })();
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from, to, type, accountFilter, dashboard, attempt]);
+  }, [from, to, type, accountFilter, dashboard, attempt, hiddenIds]);
 
   const max = Math.max(
     ...(groups
@@ -367,7 +371,11 @@ async function mergeBalance(
 }
 
 export function Dashboard() {
-  const { accounts, categories, transactions, go, open, openActivity } = useStore();
+  const { accounts, categories, methods, transactions, go, open, openActivity } = useStore();
+  const closedMethodIds = useMemo(
+    () => new Set(methods.filter((m) => !m.is_active).map((m) => m.id)),
+    [methods]
+  );
   const [dash, setDash] = useState<DashboardData | null>(null);
   const [loadError, setLoadError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -681,6 +689,7 @@ export function Dashboard() {
         <BreakdownCard
           dashboard={dash}
           key={dim}
+          hiddenIds={dim === 'method' ? closedMethodIds : undefined}
           title={BREAKDOWN_DEFS[dim].title}
           emptyNoun={BREAKDOWN_DEFS[dim].emptyNoun}
           accountFilter={accountFilter}
