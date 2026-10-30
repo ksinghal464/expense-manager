@@ -1,5 +1,6 @@
 import { Env, HttpError } from './http';
 import { now } from './db';
+import { fileStamp } from '../shared/period';
 
 // -----------------------------------------------------------------------
 // Google Drive backup, using OAuth to the *user's own* Google account
@@ -17,7 +18,14 @@ const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 // (non-sensitive scopes; no Google review needed).
 const SCOPE = `openid email ${DRIVE_SCOPE}`;
 const GOOGLE_ISSUERS = new Set(['accounts.google.com', 'https://accounts.google.com']);
-const BACKUP_FILE_NAME = 'expense-manager-backup.json';
+const BACKUP_FOLDER_NAME = 'Expense Manager Backups';
+const FOLDER_MIME = 'application/vnd.google-apps.folder';
+/** Dated backups kept in the Drive folder; older ones are deleted after each backup. */
+export const BACKUPS_TO_KEEP = 30;
+
+export function backupFileName(iso: string): string {
+  return `expense-manager-backup-${fileStamp(iso)}.json`;
+}
 const STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes to complete the OAuth round trip
 
 type Row = Record<string, any>;
@@ -319,6 +327,7 @@ export async function driveDisconnect(env: Env): Promise<void> {
   }
   await deleteSetting(env, 'drive_refresh_token');
   await deleteSetting(env, 'drive_backup_file_id');
+  await deleteSetting(env, 'drive_backup_folder_id');
   await deleteSetting(env, 'drive_last_backup_error');
   // drive_last_backup_at is kept so the Data tab can still show the last backup.
   await recordDisconnect(env, 'manual');
@@ -359,69 +368,95 @@ async function getAccessToken(env: Env): Promise<string> {
   return j.access_token;
 }
 
-/** Upload the full backup JSON to the user's own Drive (creates the file once, then updates it). */
+async function driveError(r: Response, what: string): Promise<HttpError> {
+  const detail = await r.text().catch(() => '');
+  return new HttpError(502, `Drive ${what} failed (${r.status}). ${detail.slice(0, 300)}`);
+}
+
+/** The app's backup folder on Drive, created on first use (or again if it was trashed/deleted). */
+async function backupFolder(env: Env, auth: Record<string, string>): Promise<string> {
+  const saved = await getSetting(env, 'drive_backup_folder_id');
+  if (saved) {
+    const r = await fetch(`${DRIVE_API}/${saved}?fields=id,trashed`, { headers: auth });
+    if (r.ok && !((await r.json()) as { trashed?: boolean }).trashed) return saved;
+    if (r.ok || r.status === 404) await deleteSetting(env, 'drive_backup_folder_id');
+    else throw await driveError(r, 'folder lookup');
+  }
+  const create = await fetch(`${DRIVE_API}?fields=id`, {
+    method: 'POST',
+    headers: { ...auth, 'content-type': 'application/json; charset=utf-8' },
+    body: JSON.stringify({ name: BACKUP_FOLDER_NAME, mimeType: FOLDER_MIME }),
+  });
+  if (!create.ok) throw await driveError(create, 'folder create');
+  const { id } = (await create.json()) as { id?: string };
+  if (!id) throw new HttpError(502, 'Drive folder create returned no id.');
+  await setSetting(env, 'drive_backup_folder_id', id);
+  return id;
+}
+
+/** Delete all but the newest BACKUPS_TO_KEEP backups in the folder (best effort). */
+async function pruneBackups(folderId: string, auth: Record<string, string>): Promise<void> {
+  const q = encodeURIComponent(
+    `'${folderId}' in parents and trashed=false and mimeType!='${FOLDER_MIME}'`
+  );
+  const r = await fetch(
+    `${DRIVE_API}?q=${q}&orderBy=createdTime desc&pageSize=200&fields=files(id)`,
+    {
+      headers: auth,
+    }
+  );
+  if (!r.ok) return;
+  const { files = [] } = (await r.json()) as { files?: { id: string }[] };
+  for (const f of files.slice(BACKUPS_TO_KEEP))
+    await fetch(`${DRIVE_API}/${f.id}`, { method: 'DELETE', headers: auth }).catch(() => undefined);
+}
+
+/**
+ * Upload the full backup JSON as a new dated file in the app's Drive folder
+ * ("Expense Manager Backups"). Restore uses the newest one.
+ */
 export async function driveBackup(
   env: Env,
   backup: unknown
 ): Promise<{ ok: boolean; fileId: string; backedUpAt: string }> {
   const token = await getAccessToken(env);
   const auth = { authorization: 'Bearer ' + token };
-  const body = JSON.stringify(backup);
-  let fileId = await getSetting(env, 'drive_backup_file_id');
-
-  if (fileId) {
-    const r = await fetch(`${DRIVE_UPLOAD_API}/${fileId}?uploadType=media`, {
-      method: 'PATCH',
-      headers: { ...auth, 'content-type': 'application/json; charset=utf-8' },
-      body,
-    });
-    if (r.status === 404) {
-      fileId = null; // file was removed on Drive; fall through to re-create it
-    } else if (!r.ok) {
-      const detail = await r.text().catch(() => '');
-      throw new HttpError(502, `Drive upload failed (${r.status}). ${detail.slice(0, 300)}`);
-    }
-  }
-
-  if (!fileId) {
-    // Create the Drive file metadata first, then upload the JSON as media.
-    // This deliberately avoids hand-building a multipart/related body in the
-    // Worker. Google documents simple media upload + PATCH as a supported path,
-    // and it is much less sensitive to MIME boundary/encoding differences.
-    const create = await fetch(`${DRIVE_API}?fields=id`, {
-      method: 'POST',
-      headers: { ...auth, 'content-type': 'application/json; charset=utf-8' },
-      body: JSON.stringify({ name: BACKUP_FILE_NAME, mimeType: 'application/json' }),
-    });
-    if (!create.ok) {
-      const detail = await create.text().catch(() => '');
-      throw new HttpError(502, `Drive create failed (${create.status}). ${detail.slice(0, 300)}`);
-    }
-    const created = (await create.json()) as { id?: string };
-    if (!created.id) throw new HttpError(502, 'Drive create returned no file id.');
-    fileId = created.id;
-
-    const upload = await fetch(`${DRIVE_UPLOAD_API}/${fileId}?uploadType=media`, {
-      method: 'PATCH',
-      headers: { ...auth, 'content-type': 'application/json; charset=utf-8' },
-      body,
-    });
-    if (!upload.ok) {
-      const detail = await upload.text().catch(() => '');
-      // Best effort cleanup so a failed first backup does not leave an empty
-      // orphan file in the user's Drive.
-      await fetch(`${DRIVE_API}/${fileId}`, { method: 'DELETE', headers: auth }).catch(
-        () => undefined
-      );
-      throw new HttpError(502, `Drive upload failed (${upload.status}). ${detail.slice(0, 300)}`);
-    }
-
-    await setSetting(env, 'drive_backup_file_id', fileId);
-  }
-
+  const folderId = await backupFolder(env, auth);
   const backedUpAt = now();
+
+  // Create the file metadata first, then upload the JSON as media (avoids
+  // hand-building a multipart body in the Worker).
+  const create = await fetch(`${DRIVE_API}?fields=id`, {
+    method: 'POST',
+    headers: { ...auth, 'content-type': 'application/json; charset=utf-8' },
+    body: JSON.stringify({
+      name: backupFileName(backedUpAt),
+      mimeType: 'application/json',
+      parents: [folderId],
+    }),
+  });
+  if (!create.ok) throw await driveError(create, 'create');
+  const created = (await create.json()) as { id?: string };
+  if (!created.id) throw new HttpError(502, 'Drive create returned no file id.');
+  const fileId = created.id;
+
+  const upload = await fetch(`${DRIVE_UPLOAD_API}/${fileId}?uploadType=media`, {
+    method: 'PATCH',
+    headers: { ...auth, 'content-type': 'application/json; charset=utf-8' },
+    body: JSON.stringify(backup),
+  });
+  if (!upload.ok) {
+    // Don't leave an empty file behind.
+    await fetch(`${DRIVE_API}/${fileId}`, { method: 'DELETE', headers: auth }).catch(
+      () => undefined
+    );
+    throw await driveError(upload, 'upload');
+  }
+
+  await setSetting(env, 'drive_backup_file_id', fileId);
   await setSetting(env, 'drive_last_backup_at', backedUpAt);
   await deleteSetting(env, 'drive_last_backup_error');
+  await pruneBackups(folderId, auth);
   return { ok: true, fileId, backedUpAt };
 }
 

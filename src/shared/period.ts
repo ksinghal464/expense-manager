@@ -96,3 +96,9 @@ export const PERIOD_PRESETS: { key: string; label: string; from: (nowMs: number)
   { key: 'last12m', label: 'Last 12 months', from: (n) => daysAgo(365, n) },
   { key: 'all', label: 'All time', from: () => '1970-01-01T00:00:00.000Z' },
 ];
+
+/** IST timestamp for file names, e.g. "2026-10-30_1745" (sorts chronologically). */
+export function fileStamp(iso: string = new Date().toISOString()): string {
+  const w = new Date(new Date(iso).getTime() + IST_OFFSET_MS).toISOString();
+  return `${w.slice(0, 10)}_${w.slice(11, 13)}${w.slice(14, 16)}`;
+}

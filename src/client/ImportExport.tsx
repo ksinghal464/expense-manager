@@ -3,6 +3,7 @@ import { api, ImportSummary, type DriveStatus } from './api';
 import { useStore } from './store';
 import { Err } from './ui';
 import { fmtDateTime } from './lib';
+import { fileStamp } from '../shared/period';
 
 function download(name: string, text: string, type: string) {
   const blob = new Blob([text], { type });
@@ -217,7 +218,9 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
         <div className="iorow">
           <button
             className="outline"
-            onClick={async () => download('expenses.csv', await api.exportCsv(), 'text/csv')}
+            onClick={async () =>
+              download(`expenses-${fileStamp()}.csv`, await api.exportCsv(), 'text/csv')
+            }
           >
             Download CSV
           </button>
@@ -225,7 +228,7 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
             className="outline"
             onClick={async () =>
               download(
-                'expense-manager-backup.json',
+                `expense-manager-backup-${fileStamp()}.json`,
                 JSON.stringify(await api.exportJson(), null, 2),
                 'application/json'
               )

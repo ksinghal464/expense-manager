@@ -34,3 +34,15 @@ describe('legacy date parse (dd-MM-yyyy, IST)', () => {
     expect(istDateTimeToUTC('2026-09-08', '09:30')).toBe('2026-09-08T04:00:00.000Z');
   });
 });
+
+import { fileStamp } from '../shared/period';
+import { backupFileName } from '../worker/drive';
+describe('backup file names', () => {
+  it('uses the IST date and time', () => {
+    expect(fileStamp('2026-10-30T12:15:00.000Z')).toBe('2026-10-30_1745');
+    expect(fileStamp('2026-10-30T20:00:00.000Z')).toBe('2026-10-31_0130');
+    expect(backupFileName('2026-10-30T12:15:00.000Z')).toBe(
+      'expense-manager-backup-2026-10-30_1745.json'
+    );
+  });
+});
