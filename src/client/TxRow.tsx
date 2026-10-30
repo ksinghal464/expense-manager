@@ -21,6 +21,8 @@ export function TxRow({
   const isTransfer = !!t.transfer_id;
   const hasRefunds = !isRefund && (t.refunded_minor || 0) > 0;
   const categoryLabel = categoryDisplayName(categories, t.category_id, t.category_name);
+  // The payee is the title when there's no description; don't repeat it below.
+  const showPayee = !!t.payee_name && !!t.description;
   return (
     <button
       className={`tx${isRefund ? ' refund' : ''}${isTransfer ? ' transfer' : ''}${isIncome && !isRefund && !isTransfer ? ' income' : ''}`}
@@ -35,7 +37,7 @@ export function TxRow({
               ? `⇄ Transfer from ${t.transfer_counterpart_account_name || 'another account'}`
               : `⇄ Transfer to ${t.transfer_counterpart_account_name || 'another account'}`
             : categoryLabel}
-          {!isTransfer && t.payee_name ? ` · ${t.payee_name}` : ''}
+          {!isTransfer && showPayee ? ` · ${t.payee_name}` : ''}
           {!isTransfer && t.is_split_parent ? ' · Split' : ''}
         </span>
         {t.note && <span className="txnote">📝 {t.note}</span>}
@@ -68,8 +70,17 @@ export function TxRow({
         <small>
           {fmtDateTime(t.occurred_at)} · {t.account_name}
           {t.payment_method_name ? ` · ${t.payment_method_name}` : ''}
-          {t.tags && t.tags.length ? ` · #${t.tags.join(' #')}` : ''}
         </small>
+        {(t.status === 'uncleared' || (t.tags && t.tags.length > 0)) && (
+          <span className="txchips">
+            {t.status === 'uncleared' && <i className="chip chip-warn">Uncleared</i>}
+            {(t.tags || []).map((tag) => (
+              <i className="chip" key={tag}>
+                #{tag}
+              </i>
+            ))}
+          </span>
+        )}
       </div>
       <div className="txamountcol">
         <b className={isTransfer ? 'transferamt' : isIncome ? 'positive' : ''}>
