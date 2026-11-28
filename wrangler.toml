@@ -4,6 +4,7 @@ compatibility_date = "2026-09-08"
 
 [assets]
 directory = "./dist"
+binding = "ASSETS"
 not_found_handling = "single-page-application"
 # API routes must execute the Worker before the SPA fallback can serve index.html.
 # /assets/* also goes through the Worker so a missing build file is a 404, not index.html.
