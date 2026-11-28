@@ -65,6 +65,7 @@ export async function importCsv(
       env.DB.prepare('DELETE FROM description_suggestions'),
       env.DB.prepare('DELETE FROM tags'),
       env.DB.prepare('DELETE FROM payees'),
+      env.DB.prepare('DELETE FROM sms_mappings'),
       env.DB.prepare('DELETE FROM payment_methods'),
       env.DB.prepare('DELETE FROM categories'),
       env.DB.prepare('DELETE FROM recurring_rules'),
@@ -509,6 +510,7 @@ export async function exportJson(env: Env) {
     notes,
     attachments,
     description_suggestions,
+    sms_mappings,
   ] = await Promise.all([
     q('SELECT * FROM accounts WHERE deleted_at IS NULL'),
     q('SELECT * FROM categories WHERE deleted_at IS NULL'),
@@ -523,6 +525,12 @@ export async function exportJson(env: Env) {
     q('SELECT * FROM notes WHERE deleted_at IS NULL'),
     q('SELECT * FROM attachments WHERE deleted_at IS NULL'),
     q('SELECT * FROM description_suggestions'),
+    // Only rules whose target is itself in the backup, so restore's FK check passes.
+    q(`SELECT * FROM sms_mappings m WHERE m.deleted_at IS NULL
+       AND (m.payment_method_id IS NULL OR m.payment_method_id IN
+         (SELECT id FROM payment_methods WHERE deleted_at IS NULL))
+       AND (m.account_id IS NULL OR m.account_id IN
+         (SELECT id FROM accounts WHERE deleted_at IS NULL))`),
   ]);
   return {
     schema: 'expense-manager/1',
@@ -550,6 +558,7 @@ export async function exportJson(env: Env) {
       notes,
       attachments,
       description_suggestions,
+      sms_mappings,
     },
   };
 }
@@ -588,6 +597,19 @@ const RESTORE_ORDER: [string, string[]][] = [
     ['id', 'account_id', 'name', 'is_active', 'created_at', 'updated_at', 'deleted_at'],
   ],
   ['payees', ['id', 'name', 'address', 'is_active', 'created_at', 'updated_at', 'deleted_at']],
+  [
+    'sms_mappings',
+    [
+      'id',
+      'match_text',
+      'last4',
+      'payment_method_id',
+      'account_id',
+      'created_at',
+      'updated_at',
+      'deleted_at',
+    ],
+  ],
   ['tags', ['id', 'name', 'created_at', 'updated_at', 'deleted_at']],
   [
     'transfers',
@@ -727,11 +749,16 @@ const REQUIRED_COLS: Record<string, string[]> = {
   notes: ['id', 'transaction_id'],
   attachments: ['id', 'transaction_id', 'provider', 'external_file_id', 'file_name', 'mime_type'],
   description_suggestions: ['id', 'description', 'usage_count', 'last_used_at'],
+  sms_mappings: ['id', 'created_at', 'updated_at'],
 };
 
 /** FK columns that, when present, must reference a row id present elsewhere in the same backup payload. */
 const FK_CHECKS: Record<string, [column: string, targetTable: string][]> = {
   payment_methods: [['account_id', 'accounts']],
+  sms_mappings: [
+    ['payment_method_id', 'payment_methods'],
+    ['account_id', 'accounts'],
+  ],
   transfers: [
     ['from_account_id', 'accounts'],
     ['to_account_id', 'accounts'],

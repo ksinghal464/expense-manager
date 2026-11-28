@@ -36,6 +36,7 @@ const MASTER = new Set([
   'notes',
   'attachments',
   'recurring_rules',
+  'sms_mappings',
 ]);
 const CHECKABLE = new Set([
   'accounts',

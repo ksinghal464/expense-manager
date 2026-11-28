@@ -27,6 +27,7 @@ import type {
   Tag,
   Bootstrap,
   TxView,
+  SmsMapping,
 } from '../shared/types';
 
 export type { ActivityFilter, ActivityState, ManageTab, Page, Route };
@@ -41,6 +42,7 @@ export type Modal =
   | { kind: 'payee'; item?: Payee }
   | { kind: 'tag'; item?: Tag }
   | { kind: 'import' }
+  | { kind: 'scan' }
   | { kind: 'audit' }
   | null;
 
@@ -53,6 +55,7 @@ export interface Store {
   methods: PaymentMethod[];
   payees: Payee[];
   tags: Tag[];
+  smsMappings: SmsMapping[];
   suggestions: string[];
   transactions: TxView[];
   /** Current location, mirrored in the browser URL. */
@@ -283,6 +286,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [methods, setMethods] = useState<PaymentMethod[]>([]);
   const [payees, setPayees] = useState<Payee[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
+  const [smsMappings, setSmsMappings] = useState<SmsMapping[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [transactions, setTransactions] = useState<TxView[]>([]);
 
@@ -293,6 +297,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setMethods(src.paymentMethods || []);
     setPayees(src.payees || []);
     setTags(src.tags || []);
+    setSmsMappings(src.smsMappings || []);
     setSuggestions(src.suggestions || []);
   }, []);
 
@@ -362,6 +367,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       methods,
       payees,
       tags,
+      smsMappings,
       suggestions,
       transactions,
       route,
@@ -387,6 +393,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       methods,
       payees,
       tags,
+      smsMappings,
       suggestions,
       transactions,
       route,

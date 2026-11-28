@@ -7,6 +7,7 @@ import { Recurring } from './Recurring';
 import { Manage } from './Manage';
 import { TxForm } from './TxForm';
 import { TxDetail } from './TxDetail';
+import { ScreenshotImport } from './ScreenshotImport';
 import { MasterModal } from './master';
 import { Login } from './Login';
 import { api } from './api';
@@ -18,6 +19,7 @@ import {
   IconMoon,
   IconPlus,
   IconRepeat,
+  IconScan,
   IconSliders,
   IconSun,
 } from './icons';
@@ -157,6 +159,17 @@ function Shell() {
 
       {canAdd && (
         <button
+          className="fab scanfab"
+          onClick={() => open({ kind: 'scan' })}
+          title="Add from screenshot"
+          aria-label="Add from screenshot"
+        >
+          <IconScan size={22} />
+        </button>
+      )}
+
+      {canAdd && (
+        <button
           className="fab"
           onClick={() => open({ kind: 'tx' })}
           title="Add transaction"
@@ -175,6 +188,12 @@ function Shell() {
           <button className="primary navadd" onClick={() => open({ kind: 'tx' })}>
             <IconPlus size={18} />
             <span>Add transaction</span>
+          </button>
+        )}
+        {canAdd && (
+          <button className="outline navscan" onClick={() => open({ kind: 'scan' })}>
+            <IconScan size={18} />
+            <span>Scan screenshot</span>
           </button>
         )}
         {NAV.map(([id, Icon, label]) => (
@@ -200,6 +219,17 @@ function Shell() {
             refundOf={modal.refundOf}
             close={close}
           />
+        </Overlay>
+      )}
+
+      {modal && modal.kind === 'scan' && (
+        <Overlay wide onClose={close}>
+          <ModalHead
+            title="Add from screenshot"
+            sub="Bank SMS screenshots, read on your device"
+            onClose={close}
+          />
+          <ScreenshotImport close={close} />
         </Overlay>
       )}
 

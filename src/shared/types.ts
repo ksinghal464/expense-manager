@@ -181,6 +181,18 @@ export interface AuditEntry {
   metadata_json: string | null;
 }
 
+/** Screenshot-import rule: message text + card last 4 -> payment method or account. */
+export interface SmsMapping {
+  id: string;
+  match_text: string;
+  last4: string;
+  payment_method_id: string | null;
+  account_id: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
 export interface Bootstrap {
   accounts: Account[];
   categories: Category[];
@@ -189,6 +201,7 @@ export interface Bootstrap {
   tags: Tag[];
   suggestions: string[];
   recurring: RecurringRule[];
+  smsMappings?: SmsMapping[];
 }
 
 export interface DashboardFrame {

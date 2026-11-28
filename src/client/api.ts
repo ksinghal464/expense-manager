@@ -11,6 +11,7 @@ import type {
   RecurringRule,
   AuditEntry,
   Transfer,
+  SmsMapping,
 } from '../shared/types';
 import type { TxChanges } from './txMerge';
 
@@ -202,6 +203,12 @@ export const api = {
   saveTag: (id: string | null, body: Record<string, unknown>) =>
     id ? put(`/api/tags/${id}`, body) : post('/api/tags', body),
   deleteTag: (id: string) => req(`/api/tags/${id}`, { method: 'DELETE' }),
+
+  saveSmsMapping: (id: string | null, body: Record<string, unknown>) =>
+    id
+      ? put<SmsMapping>(`/api/sms-mappings/${id}`, body)
+      : post<SmsMapping>('/api/sms-mappings', body),
+  deleteSmsMapping: (id: string) => req(`/api/sms-mappings/${id}`, { method: 'DELETE' }),
 
   attachments: (transactionId?: string) => {
     const p = transactionId ? `?transactionId=${encodeURIComponent(transactionId)}` : '';

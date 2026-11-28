@@ -16,6 +16,7 @@ export const MANAGE_TABS = [
   'methods',
   'payees',
   'tags',
+  'mappings',
   'data',
   'trash',
   'audit',

@@ -1739,6 +1739,61 @@ async function toggleRecurring(env: Env, idVal: string): Promise<Response> {
   return json({ ok: true, is_active: active });
 }
 
+// ---------------- screenshot-import mappings ----------------
+async function mappingFromBody(env: Env, b: Record<string, unknown>, defaults: Row): Promise<Row> {
+  const matchText =
+    b['matchText'] !== undefined
+      ? String(b['matchText'] ?? '')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : defaults.match_text || '';
+  const last4 = b['last4'] !== undefined ? String(b['last4'] ?? '').trim() : defaults.last4 || '';
+  if (!matchText && !last4) throw new HttpError(400, 'Enter the bank text or the last digits');
+  if (last4 && !/^\d{3,4}$/.test(last4))
+    throw new HttpError(400, 'Last digits must be 3 or 4 numbers');
+  const methodId =
+    b['methodId'] !== undefined ? optStr(b, 'methodId') : (defaults.payment_method_id ?? null);
+  const accountId =
+    b['accountId'] !== undefined ? optStr(b, 'accountId') : (defaults.account_id ?? null);
+  if (!methodId === !accountId)
+    throw new HttpError(400, 'Choose either a payment method or an account');
+  if (methodId && !(await exists(env, 'payment_methods', methodId)))
+    throw new HttpError(400, 'Payment method not found');
+  if (accountId && !(await exists(env, 'accounts', accountId)))
+    throw new HttpError(400, 'Account not found');
+  return { match_text: matchText, last4, payment_method_id: methodId, account_id: accountId };
+}
+
+async function createMapping(env: Env, request: Request): Promise<Response> {
+  const b = await readJson(request);
+  const f = await mappingFromBody(env, b, {});
+  const at = now();
+  const m = { id: id(), ...f, created_at: at, updated_at: at, deleted_at: null };
+  await env.DB.batch([
+    env.DB.prepare(
+      'INSERT INTO sms_mappings (id,match_text,last4,payment_method_id,account_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?)'
+    ).bind(m.id, f.match_text, f.last4, f.payment_method_id, f.account_id, at, at),
+    auditStmt(env, 'sms_mapping', m.id, 'create', null, m),
+  ]);
+  return json(m, { status: 201 });
+}
+
+async function updateMapping(env: Env, request: Request, idVal: string): Promise<Response> {
+  const before = await getEntity(env, 'sms_mappings', idVal);
+  if (!before) throw new HttpError(404, 'Mapping not found');
+  const b = await readJson(request);
+  const f = await mappingFromBody(env, b, before);
+  const at = now();
+  const updated = { ...before, ...f, updated_at: at };
+  await env.DB.batch([
+    env.DB.prepare(
+      'UPDATE sms_mappings SET match_text=?,last4=?,payment_method_id=?,account_id=?,updated_at=? WHERE id=?'
+    ).bind(f.match_text, f.last4, f.payment_method_id, f.account_id, at, idVal),
+    auditStmt(env, 'sms_mapping', idVal, 'update', before, updated),
+  ]);
+  return json(updated);
+}
+
 // ---------------- import / export / backup / drive ----------------
 async function handleImportCsv(env: Env, request: Request, url: URL): Promise<Response> {
   const raw = await readBody(request, 10_000_000);
@@ -1794,28 +1849,32 @@ async function handleDriveRestore(env: Env): Promise<Response> {
 
 // ---------------- bootstrap / search / audit ----------------
 async function handleBootstrap(env: Env): Promise<Response> {
-  const [accounts, categories, methods, payees, tags, suggestions, recurring] = await Promise.all([
-    env.DB.prepare(
-      `SELECT * FROM accounts WHERE deleted_at IS NULL AND is_active=1 ORDER BY name`
-    ).all<Row>(),
-    env.DB.prepare(
-      `SELECT * FROM categories WHERE deleted_at IS NULL AND is_active=1 ORDER BY parent_id IS NOT NULL, sort_order, name`
-    ).all<Row>(),
-    env.DB.prepare(
-      // Closed cards (is_active=0) are included so old transactions can still be filtered/edited.
-      `SELECT * FROM payment_methods WHERE deleted_at IS NULL ORDER BY account_id, name`
-    ).all<Row>(),
-    env.DB.prepare(
-      `SELECT * FROM payees WHERE deleted_at IS NULL AND is_active=1 ORDER BY name`
-    ).all<Row>(),
-    env.DB.prepare(`SELECT * FROM tags WHERE deleted_at IS NULL ORDER BY name`).all<Row>(),
-    env.DB.prepare(
-      `SELECT description FROM description_suggestions ORDER BY usage_count DESC, last_used_at DESC LIMIT 100`
-    ).all<Row>(),
-    env.DB.prepare(
-      `SELECT * FROM recurring_rules WHERE deleted_at IS NULL AND is_active=1 ORDER BY next_due_at`
-    ).all<Row>(),
-  ]);
+  const [accounts, categories, methods, payees, tags, suggestions, recurring, smsMappings] =
+    await Promise.all([
+      env.DB.prepare(
+        `SELECT * FROM accounts WHERE deleted_at IS NULL AND is_active=1 ORDER BY name`
+      ).all<Row>(),
+      env.DB.prepare(
+        `SELECT * FROM categories WHERE deleted_at IS NULL AND is_active=1 ORDER BY parent_id IS NOT NULL, sort_order, name`
+      ).all<Row>(),
+      env.DB.prepare(
+        // Closed cards (is_active=0) are included so old transactions can still be filtered/edited.
+        `SELECT * FROM payment_methods WHERE deleted_at IS NULL ORDER BY account_id, name`
+      ).all<Row>(),
+      env.DB.prepare(
+        `SELECT * FROM payees WHERE deleted_at IS NULL AND is_active=1 ORDER BY name`
+      ).all<Row>(),
+      env.DB.prepare(`SELECT * FROM tags WHERE deleted_at IS NULL ORDER BY name`).all<Row>(),
+      env.DB.prepare(
+        `SELECT description FROM description_suggestions ORDER BY usage_count DESC, last_used_at DESC LIMIT 100`
+      ).all<Row>(),
+      env.DB.prepare(
+        `SELECT * FROM recurring_rules WHERE deleted_at IS NULL AND is_active=1 ORDER BY next_due_at`
+      ).all<Row>(),
+      env.DB.prepare(
+        `SELECT * FROM sms_mappings WHERE deleted_at IS NULL ORDER BY created_at, id`
+      ).all<Row>(),
+    ]);
   return json({
     accounts: accounts.results,
     categories: categories.results,
@@ -1824,6 +1883,7 @@ async function handleBootstrap(env: Env): Promise<Response> {
     tags: tags.results,
     suggestions: suggestions.results.map((x) => x.description),
     recurring: recurring.results,
+    smsMappings: smsMappings.results,
   });
 }
 
@@ -2034,6 +2094,16 @@ export async function route(request: Request, url: URL, env: Env): Promise<Respo
     }
     if (m === 'DELETE' && seg[2])
       return res(await softDelete(env, spec.table, spec.entity, seg[2]));
+  }
+
+  // screenshot-import mappings
+  if (seg[1] === 'sms-mappings') {
+    if (m === 'GET' && !seg[2])
+      return res(json(await listAll(env, 'sms_mappings', 'created_at, id')));
+    if (m === 'POST' && !seg[2]) return res(await createMapping(env, request));
+    if (m === 'PUT' && seg[2] && !seg[3]) return res(await updateMapping(env, request, seg[2]));
+    if (m === 'DELETE' && seg[2] && !seg[3])
+      return res(await softDelete(env, 'sms_mappings', 'sms_mapping', seg[2]));
   }
 
   // attachments

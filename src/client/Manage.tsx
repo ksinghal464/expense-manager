@@ -16,6 +16,7 @@ import { ImportExport } from './ImportExport';
 import { TxRow } from './TxRow';
 import { AuditBody } from './auditFormat';
 import { IconPlus } from './icons';
+import { ruleLabel } from './smsImport';
 import type {
   Account,
   Category,
@@ -25,6 +26,7 @@ import type {
   AuditEntry,
   CategoryKind,
   TxView,
+  SmsMapping,
 } from '../shared/types';
 
 type Tab = ManageTab;
@@ -35,6 +37,7 @@ const TABS: [Tab, string][] = [
   ['methods', 'Methods'],
   ['payees', 'Payees'],
   ['tags', 'Tags'],
+  ['mappings', 'Bank SMS'],
   ['data', 'Data'],
   ['trash', 'Trash'],
   ['audit', 'Audit'],
@@ -57,6 +60,7 @@ export function Manage() {
       {tab === 'methods' && <MethodsTab />}
       {tab === 'payees' && <PayeesTab />}
       {tab === 'tags' && <TagsTab />}
+      {tab === 'mappings' && <MappingsTab />}
       {tab === 'data' && <DataTab />}
       {tab === 'trash' && <TrashTab />}
       {tab === 'audit' && <AuditTab />}
@@ -591,6 +595,111 @@ function TagsTab() {
             await api.saveTag(editing?.id || null, { name: v.name });
             refresh();
             toast(editing ? 'Tag updated' : 'Tag added');
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+// ---------------- Bank SMS rules ----------------
+function MappingsTab() {
+  const { smsMappings, accounts, methods, refresh, toast } = useStore();
+  const [editing, setEditing] = useState<SmsMapping | null>(null);
+  const [creating, setCreating] = useState(false);
+  const accName = (id: string) => accounts.find((a) => a.id === id)?.name;
+  const targetLabel = (m: SmsMapping) => {
+    if (m.payment_method_id) {
+      const pm = methods.find((x) => x.id === m.payment_method_id);
+      return pm ? `${pm.name} · ${accName(pm.account_id) || 'No account'}` : null;
+    }
+    const a = m.account_id ? accName(m.account_id) : undefined;
+    return a ? `${a} (account only)` : null;
+  };
+  const targetOptions = [
+    ...methods
+      .filter((m) => m.is_active && accName(m.account_id))
+      .map((m) => ({ value: `m:${m.id}`, label: `${m.name} · ${accName(m.account_id)}` })),
+    ...accounts.map((a) => ({ value: `a:${a.id}`, label: `${a.name} (account only)` })),
+  ];
+
+  return (
+    <section className="card manager">
+      <SectionHead
+        title="Bank SMS rules"
+        sub="Where screenshot imports go: a message with this bank text and card number goes to this payment method or account."
+        onAdd={() => setCreating(true)}
+        addLabel="Add rule"
+      />
+      {smsMappings.map((m) => {
+        const target = targetLabel(m);
+        return (
+          <div className="manage-row" key={m.id}>
+            <div className="roundicon">✉</div>
+            <div>
+              <strong>{ruleLabel(m)}</strong>
+              <span>
+                {target ? `→ ${target}` : '→ deleted method or account (rule is ignored)'}
+              </span>
+            </div>
+            <button className="outline" onClick={() => setEditing(m)}>
+              Edit
+            </button>
+            <DelBtn
+              name={ruleLabel(m)}
+              kind="rule"
+              onDel={async () => {
+                await api.deleteSmsMapping(m.id);
+                refresh();
+                toast('Rule deleted');
+              }}
+            />
+          </div>
+        );
+      })}
+      {!smsMappings.length && (
+        <Empty text="No rules yet. Add one here, or tick “Remember” when importing a screenshot." />
+      )}
+
+      {(creating || editing) && (
+        <FieldsModal
+          title={editing ? 'Edit rule' : 'Add rule'}
+          close={() => {
+            setCreating(false);
+            setEditing(null);
+          }}
+          fields={[
+            { key: 'matchText', label: 'Bank text in the message', placeholder: 'e.g. YES BANK' },
+            { key: 'last4', label: 'Card / account last digits', placeholder: 'e.g. 7846' },
+            {
+              key: 'target',
+              label: 'Goes to',
+              type: 'select',
+              options: targetOptions,
+              required: true,
+            },
+          ]}
+          initial={
+            editing
+              ? {
+                  matchText: editing.match_text,
+                  last4: editing.last4,
+                  target: editing.payment_method_id
+                    ? `m:${editing.payment_method_id}`
+                    : `a:${editing.account_id}`,
+                }
+              : undefined
+          }
+          onSave={async (v) => {
+            const [kind, targetId] = [v.target.slice(0, 1), v.target.slice(2)];
+            await api.saveSmsMapping(editing?.id || null, {
+              matchText: v.matchText,
+              last4: v.last4,
+              methodId: kind === 'm' ? targetId : null,
+              accountId: kind === 'a' ? targetId : null,
+            });
+            refresh();
+            toast(editing ? 'Rule updated' : 'Rule added');
           }}
         />
       )}

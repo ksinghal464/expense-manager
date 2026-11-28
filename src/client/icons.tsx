@@ -60,6 +60,13 @@ export const IconSliders = make(
   </>
 );
 export const IconPlus = make('Plus', <path d="M12 5v14M5 12h14" />);
+export const IconScan = make(
+  'Scan',
+  <>
+    <path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3" />
+    <path d="M7 9h10M7 12h10M7 15h6" />
+  </>
+);
 export const IconArrowUpRight = make('ArrowUpRight', <path d="M7 17 17 7M8 7h9v9" />);
 export const IconArrowDownLeft = make('ArrowDownLeft', <path d="M17 7 7 17M16 17H7V8" />);
 export const IconTransfer = make(
