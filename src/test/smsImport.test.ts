@@ -5,6 +5,7 @@ import {
   matchMapping,
   mappingTarget,
   mergeParsed,
+  matchPayee,
   ruleLabel,
 } from '../client/smsImport';
 
@@ -104,6 +105,14 @@ it('mergeParsed drops repeats and cut-off copies', () => {
     ])
   ).toEqual([m({}), other]);
   expect(mergeParsed([[cut]])).toEqual([cut]);
+});
+
+it('matchPayee finds a saved payee despite case and titles', () => {
+  const payees = [{ name: 'Ajay Tanwani' }, { name: 'Jai Laxmi Medical' }];
+  expect(matchPayee('Mr Ajay Tanwani', payees)).toBe('Ajay Tanwani');
+  expect(matchPayee('JAI  LAXMI MEDICAL', payees)).toBe('Jai Laxmi Medical');
+  expect(matchPayee('Dhirendra Kumar', payees)).toBe('');
+  expect(matchPayee('', payees)).toBe('');
 });
 
 it('defaultCategoryId and ruleLabel', () => {

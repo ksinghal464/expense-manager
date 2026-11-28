@@ -18,10 +18,11 @@ import {
   defaultCategoryId,
   findDuplicate,
   matchMapping,
+  matchPayee,
   mergeParsed,
   ruleLabel,
 } from './smsImport';
-import type { TxType } from '../shared/types';
+import type { TxStatus, TxType } from '../shared/types';
 
 type Row = {
   key: string;
@@ -34,6 +35,9 @@ type Row = {
   methodId: string;
   categoryId: string;
   description: string;
+  payee: string;
+  note: string;
+  status: TxStatus;
   /** Rule that filled in the account/method, if any. */
   ruleId: string | null;
   remember: boolean;
@@ -75,6 +79,7 @@ export function ScreenshotImport({ close }: { close: () => void }) {
     accounts,
     methods,
     categories,
+    payees,
     smsMappings,
     transactions,
     applyChanges,
@@ -116,6 +121,9 @@ export function ScreenshotImport({ close }: { close: () => void }) {
             methodId: hit?.target.methodId || '',
             categoryId: cat,
             description: msg.party,
+            payee: matchPayee(msg.party, payees),
+            note: '',
+            status: 'cleared',
             ruleId: hit?.mapping.id ?? null,
             remember: !hit && !!(msg.bank || msg.last4),
             rememberAs: 'method',
@@ -213,7 +221,9 @@ export function ScreenshotImport({ close }: { close: () => void }) {
           categoryId: r.categoryId,
           occurredAt: toIso(r.date),
           description: r.description.trim(),
-          status: 'cleared',
+          payee: r.payee.trim(),
+          note: r.note.trim(),
+          status: r.status,
         });
         applyChanges(res, r.description.trim());
         saved++;
@@ -273,7 +283,7 @@ export function ScreenshotImport({ close }: { close: () => void }) {
         <>
           <p className="scanhint">
             {rows.length} message{rows.length === 1 ? '' : 's'} found. Tick the ones to add and
-            check the details. Payee and notes can be added later.
+            check the details..
             {unread ? ` ${unread} screenshot(s) had no readable message.` : ''}{' '}
             <button
               type="button"
@@ -286,6 +296,11 @@ export function ScreenshotImport({ close }: { close: () => void }) {
               Bank SMS rules
             </button>
           </p>
+          <datalist id="scan-payees">
+            {payees.map((p) => (
+              <option key={p.id} value={p.name} />
+            ))}
+          </datalist>
           {rows.map((r) => {
             const p = problems(r);
             const dup = duplicateOf(r);
@@ -322,6 +337,8 @@ export function ScreenshotImport({ close }: { close: () => void }) {
                       {methods.find((m) => m.id === r.methodId)?.name} ·{' '}
                       {accounts.find((a) => a.id === r.accountId)?.name} ·{' '}
                       {categoryDisplayName(categories, r.categoryId)}
+                      {r.payee.trim() ? ` · ${r.payee.trim()}` : ''}
+                      {r.status === 'uncleared' ? ' · Uncleared' : ''}
                     </span>
                     <button
                       type="button"
@@ -403,6 +420,30 @@ export function ScreenshotImport({ close }: { close: () => void }) {
                         value={r.description}
                         onChange={(e) => update(r.key, { description: e.target.value })}
                       />
+                    </Field>
+                    <Field label="Payee / payer">
+                      <input
+                        value={r.payee}
+                        list="scan-payees"
+                        placeholder={r.msg.party ? `e.g. ${r.msg.party}` : 'Optional'}
+                        onChange={(e) => update(r.key, { payee: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Note">
+                      <input
+                        value={r.note}
+                        placeholder="Optional note"
+                        onChange={(e) => update(r.key, { note: e.target.value })}
+                      />
+                    </Field>
+                    <Field label="Status">
+                      <select
+                        value={r.status}
+                        onChange={(e) => update(r.key, { status: e.target.value as TxStatus })}
+                      >
+                        <option value="cleared">Cleared</option>
+                        <option value="uncleared">Uncleared</option>
+                      </select>
                     </Field>
                   </div>
                 )}

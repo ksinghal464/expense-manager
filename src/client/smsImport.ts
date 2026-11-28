@@ -112,6 +112,20 @@ export function mergeParsed(lists: ParsedSms[][]): ParsedSms[] {
   return out;
 }
 
+/**
+ * The saved payee whose name matches the name in the message, ignoring case,
+ * extra spaces and a leading title ("Mr Ajay Tanwani" -> "Ajay Tanwani"). '' when none.
+ */
+export function matchPayee(party: string, payees: { name: string }[]): string {
+  const strip = (s: string) =>
+    norm(s)
+      .replace(/^(mr|mrs|ms|miss|dr|shri|smt)\.?\s+/, '')
+      .trim();
+  const want = strip(party);
+  if (!want) return '';
+  return payees.find((p) => strip(p.name) === want)?.name ?? '';
+}
+
 /** Label for the "remember" rule a message would create, e.g. "YES BANK ••7846". */
 export function ruleLabel(m: { match_text: string; last4: string }): string {
   return [m.match_text, m.last4 ? `••${m.last4}` : ''].filter(Boolean).join(' ');
