@@ -10,7 +10,17 @@ export default {
     const url = new URL(request.url);
 
     // Serve the built SPA (and its assets) for anything that is not an API route.
-    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+    if (!url.pathname.startsWith('/api/')) {
+      const res = await env.ASSETS.fetch(request);
+      // A build file from an older deploy no longer exists. Without this the SPA
+      // fallback answers with index.html, which the browser can't run as a script.
+      if (
+        url.pathname.startsWith('/assets/') &&
+        (res.headers.get('content-type') || '').includes('text/html')
+      )
+        return new Response('Not found', { status: 404 });
+      return res;
+    }
 
     const started = Date.now();
     const res = await handleApi(request, url, env);

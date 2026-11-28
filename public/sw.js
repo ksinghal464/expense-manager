@@ -7,7 +7,7 @@
 //   every deploy); files no longer referenced by the latest shell are pruned.
 // - Other static files (icons, manifest) are served from cache and refreshed
 //   in the background.
-const CACHE = 'em-static-v1';
+const CACHE = 'em-static-v2';
 const SHELL = '/';
 
 self.addEventListener('install', (event) => {
@@ -61,7 +61,9 @@ async function cacheFirst(request) {
   const hit = await cache.match(request);
   if (hit) return hit;
   const res = await fetch(request);
-  if (res.ok) cache.put(request, res.clone());
+  // Never store the HTML page under a script/style name.
+  if (res.ok && !(res.headers.get('content-type') || '').includes('text/html'))
+    cache.put(request, res.clone());
   return res;
 }
 
