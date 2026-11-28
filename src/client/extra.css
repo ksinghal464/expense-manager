@@ -2249,3 +2249,16 @@ input[type='file']::file-selector-button:hover {
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
 }
+.scanraw {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-3);
+}
+.scanraw summary {
+  cursor: pointer;
+}
+.scanraw p {
+  margin: var(--space-1) 0 0;
+  color: var(--text-2);
+  word-break: break-word;
+}

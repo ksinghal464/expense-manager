@@ -46,6 +46,16 @@ type Row = {
   expanded: boolean;
 };
 
+/** Things the reader wasn't sure about, shown on the row (which then starts unticked). */
+function checks(m: ParsedSms): string[] {
+  const out: string[] = [];
+  if (m.typeGuessed) out.push("Couldn't tell if this is an expense or income. Check the type.");
+  if (!m.occurredAt) out.push('No date found in this message. Check the date.');
+  else if (!m.timeFound) out.push('No time found in this message. Check the time.');
+  return out;
+}
+const needsCheck = (m: ParsedSms) => checks(m).length > 0;
+
 /** Same card in the same bank: rows that a "remember" rule would cover together. */
 const cardKey = (m: ParsedSms) => `${m.bank}|${m.last4}`;
 
@@ -113,7 +123,7 @@ export function ScreenshotImport({ close }: { close: () => void }) {
           return {
             key: `${i}-${msg.amountMinor}-${msg.occurredAt}`,
             msg,
-            include: !dup && !!msg.occurredAt,
+            include: !dup && !needsCheck(msg),
             type: msg.type,
             amount: toInput(msg.amountMinor),
             date: msg.occurredAt ? toLocalInput(msg.occurredAt) : dtLocalNow(),
@@ -127,7 +137,7 @@ export function ScreenshotImport({ close }: { close: () => void }) {
             ruleId: hit?.mapping.id ?? null,
             remember: !hit && !!(msg.bank || msg.last4),
             rememberAs: 'method',
-            expanded: !hit?.target.methodId || !cat || !msg.occurredAt,
+            expanded: !hit?.target.methodId || !cat || needsCheck(msg),
           };
         })
       );
@@ -347,9 +357,15 @@ export function ScreenshotImport({ close }: { close: () => void }) {
                     {money(dup.amount_minor)} on {fmtDateTime(dup.occurred_at)}.
                   </div>
                 )}
-                {!r.msg.occurredAt && (
-                  <div className="warn">No date found in this message. Check the date.</div>
-                )}
+                {checks(r.msg).map((c) => (
+                  <div className="warn" key={c}>
+                    {c}
+                  </div>
+                ))}
+                <details className="scanraw">
+                  <summary>Message text</summary>
+                  <p>{r.msg.raw}</p>
+                </details>
                 {r.include && !showForm && (
                   <div className="scansummary">
                     <span>

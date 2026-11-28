@@ -39,7 +39,7 @@ const ist = (s: string) => new Date(Date.parse(`${s}+05:30`)).toISOString();
 describe('parseSmsText', () => {
   it('reads every Yes Bank card message from a screenshot', () => {
     const r = parseSmsText(SCREEN);
-    expect(r.map(({ raw, ...x }) => x)).toEqual([
+    expect(r.map(({ raw, typeGuessed, dateFrom, timeFound, ...x }) => x)).toEqual([
       {
         amountMinor: 14000,
         type: 'expense',
@@ -74,6 +74,8 @@ describe('parseSmsText', () => {
       },
     ]);
     expect(r[0].raw).toContain('X7846');
+    expect(r[0].raw).not.toContain('SIM1');
+    expect(r.every((m) => !m.typeGuessed && m.dateFrom === 'message' && m.timeFound)).toBe(true);
   });
 
   it('handles 12 am / 12 pm and a misread O in the amount', () => {
@@ -106,5 +108,169 @@ describe('parseSmsText', () => {
       null
     );
     expect(parseSmsText('Avl Lmt INR 385,029.44. nothing here')).toEqual([]);
+  });
+});
+
+// Common Indian bank SMS wordings (written to match each bank's usual format).
+const NOW = Date.parse('2026-11-28T06:00:00.000Z');
+const one = (text: string) => {
+  const r = parseSmsText(text, NOW);
+  expect(r).toHaveLength(1);
+  return r[0];
+};
+
+describe('parseSmsText: other banks', () => {
+  it('SBI Card: no time in the message, so the bubble time is used', () => {
+    const m = one(
+      `SBI Card Nov 26, Thu Rs.773.69 spent on your SBI Credit Card ending 3899 at ZOMATOCYBS
+       on 26/11/26. Trxn. not done by you? Report at https://sbicard.com /Dispute SIM1 SIM1 19:52`
+    );
+    expect(m).toMatchObject({
+      amountMinor: 77369,
+      type: 'expense',
+      typeGuessed: false,
+      occurredAt: ist('2026-11-26T19:52:00'),
+      dateFrom: 'message',
+      timeFound: true,
+      last4: '3899',
+      bank: 'SBI',
+      party: 'Zomatocybs',
+    });
+  });
+
+  it('SBI Card without a bubble time keeps the date and flags the time', () => {
+    const m = one('Rs.773.69 spent on your SBI Credit Card ending 3899 at ZOMATOCYBS on 26/11/26.');
+    expect(m).toMatchObject({ occurredAt: ist('2026-11-26T00:00:00'), timeFound: false });
+  });
+
+  it('HDFC UPI: "Sent Rs.X From ... To Y On date"', () => {
+    const m = one(
+      'Sent Rs.500.00 From HDFC Bank A/C *1234 To SWIGGY On 24/11/26 Ref 432112345678 Not You? Call 18002586161/SMS BLOCK UPI to 7308080808'
+    );
+    expect(m).toMatchObject({
+      amountMinor: 50000,
+      type: 'expense',
+      occurredAt: ist('2026-11-24T00:00:00'),
+      last4: '1234',
+      bank: 'HDFC BANK',
+      party: 'Swiggy',
+    });
+  });
+
+  it('HDFC card: year-first date with time', () => {
+    const m = one(
+      'Rs.1,499.00 spent on HDFC Bank Card x4321 at AMAZON PAY on 2026-11-24:10:15:30. Not you? Call 18002586161'
+    );
+    expect(m).toMatchObject({
+      amountMinor: 149900,
+      occurredAt: ist('2026-11-24T10:15:30'),
+      last4: '4321',
+      party: 'Amazon Pay',
+    });
+  });
+
+  it('ICICI: "debited for INR", payee is the one credited', () => {
+    const m = one(
+      'ICICI Bank Acct XX123 debited for INR 2,500.00 on 24-Nov-26; AMAZON credited. UPI:432112345678. Call 18002662 for dispute.'
+    );
+    expect(m).toMatchObject({
+      amountMinor: 250000,
+      type: 'expense',
+      occurredAt: ist('2026-11-24T00:00:00'),
+      last4: '123',
+      bank: 'ICICI BANK',
+      party: 'Amazon',
+    });
+  });
+
+  it('Axis: date and time after the card, UPI path holds the payee', () => {
+    const m = one(
+      'INR 1,234.00 debited A/c no. XX5678 24-11-26, 10:15:30 UPI/P2M/432112345678/ZOMATO LTD Not you? SMS BLOCK 5678 to 919951860002 Axis Bank'
+    );
+    expect(m).toMatchObject({
+      amountMinor: 123400,
+      type: 'expense',
+      occurredAt: ist('2026-11-24T10:15:30'),
+      last4: '5678',
+      bank: 'AXIS BANK',
+      party: 'Zomato Ltd',
+    });
+  });
+
+  it('Kotak: "Sent Rs.X from ... to upi-id"', () => {
+    const m = one(
+      'Sent Rs.250.00 from Kotak Bank AC X9876 to merchant@ybl on 24-11-26.UPI Ref 432112345678. Not you, kotak.com/fraud'
+    );
+    expect(m).toMatchObject({
+      amountMinor: 25000,
+      type: 'expense',
+      last4: '9876',
+      bank: 'KOTAK BANK',
+      party: 'merchant@ybl',
+    });
+  });
+
+  it('SBI account: "debited by" with no currency, payee after "trf to"', () => {
+    const m = one(
+      'Dear UPI user A/C X1234 debited by 500.00 on date 24Nov26 trf to RAHUL KUMAR Refno 432112345678. If not u? call 1800111109. -SBI'
+    );
+    expect(m).toMatchObject({
+      amountMinor: 50000,
+      type: 'expense',
+      occurredAt: ist('2026-11-24T00:00:00'),
+      last4: '1234',
+      bank: 'SBI',
+      party: 'Rahul Kumar',
+    });
+  });
+
+  it('credit with a balance afterwards: income, balance ignored', () => {
+    const m = one(
+      'Rs.5,000.00 credited to your A/c XX1234 on 24-11-26 by NEFT from RAHUL. Avl Bal Rs.12,345.00'
+    );
+    expect(m).toMatchObject({ amountMinor: 500000, type: 'income', last4: '1234', party: 'Rahul' });
+  });
+
+  it('refund is income', () => {
+    const m = one(
+      'Refund of Rs.299.00 has been credited to your HDFC Bank Card ending 4321 on 24-11-26'
+    );
+    expect(m).toMatchObject({ amountMinor: 29900, type: 'income', last4: '4321' });
+  });
+
+  it('a balance-only message gives no rows', () => {
+    expect(parseSmsText('Your a/c XX1234 Avl Bal is INR 10,000.00 as on 24-11-26', NOW)).toEqual(
+      []
+    );
+    expect(parseSmsText('Available balance: Rs 500.00', NOW)).toEqual([]);
+  });
+
+  it('no expense/income word: kept as a guessed expense', () => {
+    const m = one('Get Rs.500 off on your next order. T&C apply');
+    expect(m).toMatchObject({ amountMinor: 50000, type: 'expense', typeGuessed: true });
+  });
+
+  it('message without a date takes the chat date above it and the bubble time', () => {
+    const r = parseSmsText(
+      `Nov 24, Tue INR 99.00 spent on card X1111 at CAFE SIM1 09:05
+       Yesterday Rs.20.00 debited from a/c XX2222 SIM1 08:00 pm`,
+      NOW
+    );
+    expect(r.map((m) => [m.amountMinor, m.occurredAt, m.dateFrom, m.timeFound])).toEqual([
+      [9900, ist('2026-11-24T09:05:00'), 'chat', true],
+      [2000, ist('2026-11-27T20:00:00'), 'chat', true],
+    ]);
+  });
+
+  it('several different banks on one screen are split correctly', () => {
+    const r = parseSmsText(
+      `Rs.773.69 spent on your SBI Credit Card ending 3899 at ZOMATOCYBS on 26/11/26. Trxn. not done by you? Report at https://sbicard.com /Dispute
+       Sent Rs.500.00 From HDFC Bank A/C *1234 To SWIGGY On 24/11/26 Ref 432112345678 Not You? Call 18002586161`,
+      NOW
+    );
+    expect(r.map((m) => [m.amountMinor, m.last4, m.party])).toEqual([
+      [77369, '3899', 'Zomatocybs'],
+      [50000, '1234', 'Swiggy'],
+    ]);
   });
 });
