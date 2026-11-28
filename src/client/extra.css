@@ -2238,3 +2238,14 @@ input[type='file']::file-selector-button:hover {
   font-size: var(--text-sm);
   color: var(--text-2);
 }
+.scanrowactions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.scanrowactions button {
+  padding: 7px 14px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+}

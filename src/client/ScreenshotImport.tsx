@@ -193,26 +193,38 @@ export function ScreenshotImport({ close }: { close: () => void }) {
   const chosen = rows?.filter((r) => r.include) || [];
   const blocked = chosen.some((r) => problems(r).length);
 
-  const save = async () => {
-    if (!rows) return;
+  /**
+   * Save the given rows (and any "remember" rules for their cards). "Save all"
+   * closes the dialog; saving one row closes it only when nothing is left.
+   */
+  const saveRows = async (list: Row[], all: boolean) => {
+    if (!rows || !list.length) return;
     setErr('');
-    setBusy('Saving…');
+    setBusy(all ? 'Saving…' : `saving:${list[0].key}`);
     let saved = 0;
+    let rulesAdded = 0;
     try {
       // Rules first (one per card), so the next import fills these in by itself.
       const done = new Set<string>();
-      let rulesAdded = 0;
-      for (const r of chosen) {
+      for (const r of list) {
         if (!r.remember || r.ruleId || done.has(cardKey(r.msg))) continue;
         done.add(cardKey(r.msg));
-        await api.saveSmsMapping(null, {
+        const rule = await api.saveSmsMapping(null, {
           matchText: r.msg.bank,
           last4: r.msg.last4,
           ...(r.rememberAs === 'method' ? { methodId: r.methodId } : { accountId: r.accountId }),
         });
         rulesAdded++;
+        // Rows of the same card still on screen are now covered by this rule.
+        setRows(
+          (cur) =>
+            cur &&
+            cur.map((x) =>
+              !x.ruleId && cardKey(x.msg) === cardKey(r.msg) ? { ...x, ruleId: rule.id } : x
+            )
+        );
       }
-      for (const r of chosen) {
+      for (const r of list) {
         const res = await api.createTransaction({
           type: r.type,
           amount: (parse(r.amount) || 0) / 100,
@@ -231,14 +243,21 @@ export function ScreenshotImport({ close }: { close: () => void }) {
       }
       if (rulesAdded) applyChanges({ masterChanged: true });
       toast(`Saved ${saved} transaction${saved === 1 ? '' : 's'}`);
-      close();
+      setBusy('');
+      if (all || rows.length === list.length) close();
     } catch (e) {
-      if (saved) applyChanges({ masterChanged: true });
+      if (rulesAdded) applyChanges({ masterChanged: true });
       setErr(
         `${saved ? `Saved ${saved}, then stopped: ` : ''}${e instanceof Error ? e.message : 'Unable to save'}`
       );
       setBusy('');
     }
+  };
+
+  const discard = (key: string) => {
+    if (!rows) return;
+    if (rows.length === 1) return close();
+    setRows(rows.filter((x) => x.key !== key));
   };
 
   if (!accounts.length) return <div className="empty">Create an account first.</div>;
@@ -283,7 +302,7 @@ export function ScreenshotImport({ close }: { close: () => void }) {
         <>
           <p className="scanhint">
             {rows.length} message{rows.length === 1 ? '' : 's'} found. Tick the ones to add and
-            check the details..
+            check the details.
             {unread ? ` ${unread} screenshot(s) had no readable message.` : ''}{' '}
             <button
               type="button"
@@ -473,6 +492,26 @@ export function ScreenshotImport({ close }: { close: () => void }) {
                 {r.include && p.length > 0 && (
                   <div className="error">Choose the {p.join(', ')}.</div>
                 )}
+                <div className="scanrowactions">
+                  <button
+                    type="button"
+                    className="outline"
+                    disabled={!!busy}
+                    onClick={() => discard(r.key)}
+                  >
+                    Discard
+                  </button>
+                  {r.include && (
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={!!busy || p.length > 0}
+                      onClick={() => saveRows([r], false)}
+                    >
+                      {busy === `saving:${r.key}` ? 'Saving…' : 'Save'}
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}
@@ -488,10 +527,12 @@ export function ScreenshotImport({ close }: { close: () => void }) {
             <button
               type="button"
               className="primary"
-              onClick={save}
+              onClick={() => saveRows(chosen, true)}
               disabled={!!busy || !chosen.length || blocked}
             >
-              {busy || `Save ${chosen.length} transaction${chosen.length === 1 ? '' : 's'}`}
+              {busy === 'Saving…'
+                ? busy
+                : `Save ${chosen.length} transaction${chosen.length === 1 ? '' : 's'}`}
             </button>
           </div>
         </>
