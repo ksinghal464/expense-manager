@@ -22,6 +22,7 @@ import {
   mergeParsed,
   ruleLabel,
 } from './smsImport';
+import { suggestCategory } from './suggest';
 import type { TxStatus, TxType } from '../shared/types';
 
 type Row = {
@@ -34,6 +35,8 @@ type Row = {
   accountId: string;
   methodId: string;
   categoryId: string;
+  /** The user chose the category, so payee/type changes no longer re-suggest it. */
+  catPicked: boolean;
   description: string;
   payee: string;
   note: string;
@@ -103,6 +106,12 @@ export function ScreenshotImport({ close }: { close: () => void }) {
 
   const openMethods = useMemo(() => methods.filter((m) => m.is_active), [methods]);
 
+  // Category learned from the payee's history (or the SMS sender name), else "Uncategorized".
+  const pickCategory = (payee: string, party: string, type: TxType) =>
+    suggestCategory(transactions, categories, payee, type) ||
+    suggestCategory(transactions, categories, party, type) ||
+    defaultCategoryId(categories);
+
   const start = async (files: File[]) => {
     if (!files.length) return;
     setErr('');
@@ -111,7 +120,6 @@ export function ScreenshotImport({ close }: { close: () => void }) {
       const texts = await readImages(files, setBusy);
       const parsed = mergeParsed(texts.map(parseSmsText));
       setUnread(texts.filter((t) => !parseSmsText(t).length).length);
-      const cat = defaultCategoryId(categories);
       setRows(
         parsed.map((msg, i) => {
           const hit = matchMapping(msg, smsMappings, accounts, methods);
@@ -120,6 +128,8 @@ export function ScreenshotImport({ close }: { close: () => void }) {
             { type: msg.type, amountMinor: msg.amountMinor, occurredAt: msg.occurredAt, accountId },
             transactions
           );
+          const payee = matchPayee(msg.party, payees);
+          const cat = pickCategory(payee, msg.party, msg.type);
           return {
             key: `${i}-${msg.amountMinor}-${msg.occurredAt}`,
             msg,
@@ -130,8 +140,9 @@ export function ScreenshotImport({ close }: { close: () => void }) {
             accountId,
             methodId: hit?.target.methodId || '',
             categoryId: cat,
+            catPicked: false,
             description: msg.party,
-            payee: matchPayee(msg.party, payees),
+            payee,
             note: '',
             status: 'cleared',
             ruleId: hit?.mapping.id ?? null,
@@ -160,7 +171,16 @@ export function ScreenshotImport({ close }: { close: () => void }) {
       // Choosing where an unmatched card goes fills in the other rows for the same card.
       const spread = !row.ruleId && (patch.accountId !== undefined || patch.methodId !== undefined);
       return cur.map((r) => {
-        if (r.key === key) return { ...r, ...patch };
+        if (r.key === key) {
+          const next = { ...r, ...patch };
+          if (
+            !next.catPicked &&
+            patch.categoryId === undefined &&
+            (patch.payee !== undefined || patch.type !== undefined)
+          )
+            next.categoryId = pickCategory(next.payee, next.msg.party, next.type);
+          return next;
+        }
         if (
           spread &&
           !r.ruleId &&
@@ -444,24 +464,24 @@ export function ScreenshotImport({ close }: { close: () => void }) {
                         ))}
                       </select>
                     </Field>
-                    <CategoryPicker
-                      required
-                      categories={categories.filter((c) => c.kind === 'both' || c.kind === r.type)}
-                      value={r.categoryId}
-                      onChange={(id) => update(r.key, { categoryId: id })}
-                    />
-                    <Field label="Description">
-                      <input
-                        value={r.description}
-                        onChange={(e) => update(r.key, { description: e.target.value })}
-                      />
-                    </Field>
                     <Field label="Payee / payer">
                       <input
                         value={r.payee}
                         list="scan-payees"
                         placeholder={r.msg.party ? `e.g. ${r.msg.party}` : 'Optional'}
                         onChange={(e) => update(r.key, { payee: e.target.value })}
+                      />
+                    </Field>
+                    <CategoryPicker
+                      required
+                      categories={categories.filter((c) => c.kind === 'both' || c.kind === r.type)}
+                      value={r.categoryId}
+                      onChange={(id) => update(r.key, { categoryId: id, catPicked: true })}
+                    />
+                    <Field label="Description">
+                      <input
+                        value={r.description}
+                        onChange={(e) => update(r.key, { description: e.target.value })}
                       />
                     </Field>
                     <Field label="Note">

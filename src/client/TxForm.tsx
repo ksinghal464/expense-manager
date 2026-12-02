@@ -17,6 +17,7 @@ import {
 } from './lib';
 import { Field, SaveButton, Err, CategoryPicker, AttachmentPreview } from './ui';
 import { DateTimeField } from './ClockPicker';
+import { suggestCategory } from './suggest';
 import type { Category, PaymentMethod, Account, Payee, TxStatus, SplitRow } from '../shared/types';
 import { IconArrowDownLeft, IconArrowUpRight, IconPlus, IconTransfer } from './icons';
 
@@ -201,6 +202,14 @@ export function TxForm({
     if (categoryId && !cats.some((c) => c.id === categoryId)) setCategoryId('');
   }, [type]); // eslint-disable-line react-hooks/exhaustive-deps
   const roots = categoryRoots(cats);
+
+  // New entries: fill the category from this payee's history until the user
+  // picks one themselves.
+  const [catPicked, setCatPicked] = useState(false);
+  useEffect(() => {
+    if (id || refundOf || catPicked || type === 'transfer') return;
+    setCategoryId(suggestCategory(transactions, categories, payee, type));
+  }, [payee, type]); // eslint-disable-line react-hooks/exhaustive-deps
   const expenses = useMemo(
     // A transfer's outgoing leg is transaction_type='expense' too, but it
     // isn't a real expense — exclude it so it can't be picked as a refund
@@ -516,13 +525,6 @@ export function TxForm({
               ))}
             </select>
           </Field>
-          <CategoryPicker
-            label="Category"
-            required
-            categories={cats}
-            value={categoryId}
-            onChange={setCategoryId}
-          />
           <Field label="Payee / payer">
             <input
               value={payee}
@@ -536,6 +538,16 @@ export function TxForm({
               ))}
             </datalist>
           </Field>
+          <CategoryPicker
+            label="Category"
+            required
+            categories={cats}
+            value={categoryId}
+            onChange={(v) => {
+              setCatPicked(true);
+              setCategoryId(v);
+            }}
+          />
         </div>
       )}
 
