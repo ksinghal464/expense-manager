@@ -39,6 +39,10 @@
   --ink: #17263a;
   --on-ink: #ffffff;
 
+  /* charts: a pair checked for colour-blind separation and contrast on --surface */
+  --chart-expense: #1769d1;
+  --chart-income: #16845a;
+
   /* status */
   --positive: #16845a;
   --positive-soft: #eaf5ef;
@@ -117,6 +121,9 @@
   --focus-ring: #5b93d640;
   --ink: #e6ebf2;
   --on-ink: #0d1219;
+
+  --chart-expense: #4b93ea;
+  --chart-income: #2a9a6c;
 
   --positive: #42c08c;
   --positive-soft: #12281f;

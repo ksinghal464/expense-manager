@@ -5,21 +5,22 @@ import { api } from './api';
 import { money, categoryDisplayName, groupCategoryTotals } from './lib';
 import type { CategoryGroup } from './lib';
 import { Empty, Err } from './ui';
+import { accountBalances, entityTotals, rangeStats } from './stats';
+import { MonthlyTrend, SpendingPace } from './charts';
+import { CARDS, LAYOUT_KEY, parseLayout, type CardKey, type CustomWidget } from './dashboardLayout';
 import { TxRow } from './TxRow';
 import { periodStart, PERIOD_PRESETS } from '../shared/period';
-import type { CategoryTotal, Dashboard as DashboardData } from '../shared/types';
+import { TRANSFER_BUCKET_ID } from '../shared/types';
+import type { CategoryTotal, Dashboard as DashboardData, TxView } from '../shared/types';
 import { IconPlus } from './icons';
 
 type FrameData = {
   label: string;
   from: string;
   to: string | null;
-  income: number;
-  expense: number;
-  refunded: number;
+  /** Missing until its figures are known. */
+  stats?: { income: number; expense: number };
 };
-
-type CustomWidget = { key: string; label: string; from: string; to: string | null };
 
 function todayInputValue(): string {
   const d = new Date();
@@ -29,32 +30,25 @@ function todayInputValue(): string {
 // ---- persist widget layout for the current browser tab session only ----
 // (sessionStorage, not localStorage: "remain till the session is active",
 // cleared automatically once the tab is closed.)
-const PERSIST_KEY = 'em_dashboard_layout_v1';
-type PersistedLayout = {
-  accountFilter: string;
-  activeKeys: string[];
-  customWidgets: CustomWidget[];
-  activeBreakdowns: 'method'[];
-};
-function loadPersisted(): PersistedLayout | null {
+/** The widget layout is kept on this device; the chosen account only for this tab. */
+const ACCOUNT_KEY = 'em_dashboard_account';
+function readStored(storage: () => Storage, key: string): string | null {
   try {
-    const raw = sessionStorage.getItem(PERSIST_KEY);
-    if (!raw) return null;
-    const layout = JSON.parse(raw) as PersistedLayout;
-    // Older sessions may still list the removed "By payee" breakdown.
-    layout.activeBreakdowns = (layout.activeBreakdowns ?? []).filter((d) => d === 'method');
-    return layout;
+    return storage().getItem(key);
   } catch {
     return null;
   }
 }
-function savePersisted(layout: PersistedLayout) {
+function writeStored(storage: () => Storage, key: string, value: string) {
   try {
-    sessionStorage.setItem(PERSIST_KEY, JSON.stringify(layout));
+    storage().setItem(key, value);
   } catch {
-    // ignore (private browsing, storage disabled, etc.)
+    // storage disabled: the choice lasts until reload
   }
 }
+
+/** Last rows of each breakdown view, shown while fresh ones load (e.g. on returning to Home). */
+const lastRows = new Map<string, CategoryTotal[]>();
 
 /** yyyy-mm-dd (local) -> UTC ISO instant at local midnight. */
 function dateInputToIso(dateStr: string): string {
@@ -85,7 +79,8 @@ function BreakdownCard({
   onRemove,
   hideBalance,
   group,
-  dashboard,
+  ready = true,
+  limit,
   hiddenIds,
 }: {
   title: string;
@@ -111,19 +106,21 @@ function BreakdownCard({
   hideBalance?: boolean;
   /** Group flat rows into expandable parent/child rows (category card). */
   group?: (rows: CategoryTotal[]) => CategoryGroup[];
-  dashboard: DashboardData | null;
+  /** False while the data `fetcher` works from is still loading. */
+  ready?: boolean;
+  /** Show only the largest rows. */
+  limit?: number;
   /** Row ids to leave out (closed cards in the payment-method card). */
   hiddenIds?: Set<string>;
 }) {
-  const { openActivity } = useStore();
+  const { openActivity, revision } = useStore();
   const [key, setKey] = useState<string>('month');
   const [type, setType] = useState<BreakdownType>('expense');
-  const [data, setData] = useState<CategoryTotal[]>([]);
+  const [fetched, setFetched] = useState<{ view: string; rows: CategoryTotal[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const groups = useMemo(() => (group ? group(data) : null), [group, data]);
   const toggleExpanded = (k: string) =>
     setExpanded((cur) => {
       const next = new Set(cur);
@@ -143,21 +140,30 @@ function BreakdownCard({
   }, [key, customFrom]); // eslint-disable-line react-hooks/exhaustive-deps
   const to = isCustom && customFrom ? dateInputToExclusiveEndIso(customTo) : null;
 
+  // Only ever show rows that belong to the selected view, never another view's.
+  const view = [title, accountFilter, type, from, to].join('|');
+  const rows = fetched?.view === view ? fetched.rows : lastRows.get(view);
+  const data = useMemo(
+    () => (rows ?? []).filter((d) => !d.id || !hiddenIds?.has(d.id)).slice(0, limit),
+    [rows, hiddenIds, limit]
+  );
+  const groups = useMemo(() => (group ? group(data) : null), [group, data]);
+
   useEffect(() => {
-    if (!dashboard || (isCustom && !customFrom)) return;
+    if (!ready || (isCustom && !customFrom)) return;
     const controller = new AbortController();
     setLoading(true);
     setError('');
     (async () => {
       try {
-        const rows =
-          group && key === 'month' && type === 'expense' && !accountFilter
-            ? dashboard.categories
-            : type === 'balance'
-              ? await mergeBalance(fetcher, from, to, accountFilter || undefined, controller.signal)
-              : await fetcher(from, to, accountFilter || undefined, type, controller.signal);
-        if (!controller.signal.aborted)
-          setData(hiddenIds ? rows.filter((d) => !d.id || !hiddenIds.has(d.id)) : rows);
+        const account = accountFilter || undefined;
+        const fresh =
+          type === 'balance'
+            ? await mergeBalance(fetcher, from, to, account, controller.signal)
+            : await fetcher(from, to, account, type, controller.signal);
+        if (controller.signal.aborted) return;
+        lastRows.set(view, fresh);
+        setFetched({ view, rows: fresh });
       } catch (e) {
         if (!controller.signal.aborted)
           setError(e instanceof Error ? e.message : 'Unable to load breakdown');
@@ -166,8 +172,7 @@ function BreakdownCard({
       }
     })();
     return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from, to, type, accountFilter, dashboard, attempt, hiddenIds]);
+  }, [view, ready, fetcher, revision, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const max = Math.max(
     ...(groups
@@ -294,7 +299,7 @@ function BreakdownCard({
           <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} />
         </div>
       )}
-      {loading ? (
+      {!rows && (loading || !ready) ? (
         <div className="loading" role="status">
           Loading…
         </div>
@@ -306,7 +311,7 @@ function BreakdownCard({
           </button>
         </div>
       ) : data.length ? (
-        <div className="bars">
+        <div className={'bars' + (loading ? ' updating' : '')} aria-busy={loading}>
           {groups
             ? groups.flatMap((g) => {
                 const gKey = g.id ?? 'none';
@@ -370,116 +375,98 @@ async function mergeBalance(
   return Array.from(map.values()).sort((a, b) => b.total - a.total);
 }
 
+/** A BreakdownCard fetcher that answers from the in-memory history. */
+function localBreakdown(transactions: TxView[], by: 'method' | 'payee') {
+  return async (
+    from: string,
+    to: string | null,
+    accountId: string | undefined,
+    type: 'expense' | 'income'
+  ) => {
+    const rows = entityTotals(transactions, by, from, to, accountId, type);
+    // "Top payees" lists real payees only.
+    return by === 'payee' ? rows.filter((r) => r.id && r.id !== TRANSFER_BUCKET_ID) : rows;
+  };
+}
+
 export function Dashboard() {
-  const {
-    accounts,
-    categories,
-    methods,
-    transactions,
-    historyLoaded,
-    revision,
-    go,
-    open,
-    openActivity,
-  } = useStore();
+  const { accounts, categories, methods, transactions, historyLoaded, go, open, openActivity } =
+    useStore();
   const closedMethodIds = useMemo(
     () => new Set(methods.filter((m) => !m.is_active).map((m) => m.id)),
     [methods]
   );
+  // Until the history is in memory, show the server's figures for the default view.
   const [dash, setDash] = useState<DashboardData | null>(null);
-  const [loadError, setLoadError] = useState('');
-  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    if (historyLoaded) return;
     const controller = new AbortController();
-    setDash(null);
-    setLoadError('');
     api
       .dashboard(controller.signal)
       .then((data) => {
         if (!controller.signal.aborted) setDash(data);
       })
-      .catch((e) => {
-        if (!controller.signal.aborted)
-          setLoadError(e instanceof Error ? e.message : 'Unable to load dashboard');
-      });
+      .catch(() => {}); // the history brings the same figures a moment later
     return () => controller.abort();
-  }, [revision, attempt]);
-  const persisted = useMemo(() => loadPersisted(), []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const groupByCategory = useMemo(
     () => (rows: CategoryTotal[]) => groupCategoryTotals(rows, categories),
     [categories]
   );
 
   // ---- account scope: everything below reacts to this ----
-  const [accountFilter, setAccountFilter] = useState(persisted?.accountFilter ?? '');
+  const [accountFilter, setAccountFilter] = useState(() => {
+    const saved = readStored(() => sessionStorage, ACCOUNT_KEY);
+    return accounts.some((a) => a.id === saved) ? saved! : '';
+  });
 
   // ---- timeframe widgets ----
-  const [activeKeys, setActiveKeys] = useState<string[]>(
-    persisted?.activeKeys ?? ['week', 'month']
-  );
-  const [customWidgets, setCustomWidgets] = useState<CustomWidget[]>(
-    persisted?.customWidgets ?? []
-  );
-  const [frames, setFrames] = useState<Record<string, FrameData>>({});
-  const [framesLoading, setFramesLoading] = useState(true);
-  const [frameError, setFrameError] = useState('');
+  const saved = useMemo(() => parseLayout(readStored(() => localStorage, LAYOUT_KEY)), []);
+  const [activeKeys, setActiveKeys] = useState<string[]>(saved.totals);
+  const [customWidgets, setCustomWidgets] = useState<CustomWidget[]>(saved.customWidgets);
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState(todayInputValue());
   const [showCustom, setShowCustom] = useState(false);
 
-  // ---- on-demand breakdown widgets (category is always shown separately) ----
-  const [activeBreakdowns, setActiveBreakdowns] = useState<'method'[]>(
-    persisted?.activeBreakdowns ?? []
+  // ---- optional cards (category is always shown) ----
+  const [cards, setCards] = useState<CardKey[]>(saved.cards);
+  const removeCard = (card: CardKey) => setCards((cur) => cur.filter((c) => c !== card));
+
+  useEffect(() => {
+    writeStored(
+      () => localStorage,
+      LAYOUT_KEY,
+      JSON.stringify({ totals: activeKeys, customWidgets, cards })
+    );
+  }, [activeKeys, customWidgets, cards]);
+  useEffect(() => {
+    writeStored(() => sessionStorage, ACCOUNT_KEY, accountFilter);
+  }, [accountFilter]);
+
+  const frames = useMemo(
+    () =>
+      activeKeys.flatMap((key): (FrameData & { key: string })[] => {
+        const preset = PERIOD_PRESETS.find((p) => p.key === key);
+        const range = preset
+          ? { label: preset.label, from: preset.from(Date.now()), to: null }
+          : customWidgets.find((c) => c.key === key);
+        if (!range) return [];
+        const { label, from, to } = range;
+        const stats = historyLoaded
+          ? rangeStats(transactions, from, to, accountFilter || undefined)
+          : !accountFilter
+            ? dash?.frames.find((f) => f.key === key)
+            : undefined;
+        return [{ key, label, from, to, stats }];
+      }),
+    [activeKeys, customWidgets, historyLoaded, transactions, accountFilter, dash]
   );
-
-  // Persist the widget layout for the rest of this browser tab session.
-  useEffect(() => {
-    savePersisted({ accountFilter, activeKeys, customWidgets, activeBreakdowns });
-  }, [accountFilter, activeKeys, customWidgets, activeBreakdowns]);
-
-  // Reuse the current response for default frames; fetch independent extras in parallel.
-  useEffect(() => {
-    if (!dash) return;
-    const controller = new AbortController();
-    setFramesLoading(true);
-    setFrameError('');
-    (async () => {
-      try {
-        const entries = await Promise.all(
-          activeKeys.map(async (key): Promise<[string, FrameData] | null> => {
-            const seeded = !accountFilter && dash.frames.find((f) => f.key === key);
-            if (seeded) return [key, seeded];
-            const preset = PERIOD_PRESETS.find((p) => p.key === key);
-            const cw = !preset ? customWidgets.find((c) => c.key === key) : null;
-            if (!preset && !cw) return null;
-            const from = preset ? preset.from(Date.now()) : cw!.from;
-            const to = preset ? null : cw!.to;
-            const label = preset ? preset.label : cw!.label;
-            const stats = await api.dashboardFrame(
-              from,
-              to,
-              accountFilter || undefined,
-              controller.signal
-            );
-            return [key, { label, from, to, ...stats }];
-          })
-        );
-        if (!controller.signal.aborted)
-          setFrames(Object.fromEntries(entries.filter((entry) => entry !== null)));
-      } catch (e) {
-        if (!controller.signal.aborted)
-          setFrameError(e instanceof Error ? e.message : 'Unable to load totals');
-      } finally {
-        if (!controller.signal.aborted) setFramesLoading(false);
-      }
-    })();
-    return () => controller.abort();
-  }, [accountFilter, activeKeys, customWidgets, dash]);
-
-  const selectAccount = (value: string) => {
-    setFramesLoading(true);
-    setAccountFilter(value);
-  };
+  const balances = useMemo(
+    () => (historyLoaded ? accountBalances(accounts, transactions) : dash?.balances),
+    [historyLoaded, accounts, transactions, dash]
+  );
+  const methodTotals = useMemo(() => localBreakdown(transactions, 'method'), [transactions]);
+  const payeeTotals = useMemo(() => localBreakdown(transactions, 'payee'), [transactions]);
 
   const addWidget = (key: string) => {
     if (!activeKeys.includes(key)) setActiveKeys((cur) => [...cur, key]);
@@ -509,33 +496,24 @@ export function Dashboard() {
     ? accounts.find((a) => a.id === accountFilter)?.name
     : 'All accounts';
 
-  const BREAKDOWN_DEFS: Record<'method', { title: string; emptyNoun: string }> = {
-    method: { title: 'By payment method', emptyNoun: 'payment method' },
+  const chartProps = {
+    transactions,
+    ready: historyLoaded,
+    accountId: accountFilter || undefined,
+    accountLabel,
   };
-
-  if (loadError)
-    return (
-      <main>
-        <Err msg={loadError} />
-        <button className="outline" onClick={() => setAttempt((n) => n + 1)}>
-          Retry
-        </button>
-      </main>
-    );
-  if (!dash)
-    return (
-      <main>
-        <div className="loading" role="status">
-          Loading dashboard…
-        </div>
-      </main>
-    );
+  const CARD_TITLES: Record<CardKey, string> = {
+    trend: 'Monthly trend',
+    pace: 'Spending pace',
+    method: 'By payment method',
+    payee: 'Top payees',
+  };
 
   return (
     <main>
       <div className="accountscope">
         <span>Viewing</span>
-        <select value={accountFilter} onChange={(e) => selectAccount(e.target.value)}>
+        <select value={accountFilter} onChange={(e) => setAccountFilter(e.target.value)}>
           <option value="">All accounts</option>
           {accounts.map((a) => (
             <option key={a.id} value={a.id}>
@@ -546,30 +524,16 @@ export function Dashboard() {
       </div>
 
       <div className="framegrid">
-        {framesLoading && (
-          <div className="loading" role="status">
-            Loading totals…
-          </div>
-        )}
-        {frameError && (
-          <div>
-            <Err msg={frameError} />
-            <button className="outline" onClick={() => setAttempt((n) => n + 1)}>
-              Retry
-            </button>
-          </div>
-        )}
-        {activeKeys.map((key) => {
-          const f = !framesLoading && !frameError ? frames[key] : null;
-          if (!f) return null;
+        {frames.map((f) => {
           // Refunds are netted directly against expense (see rangeStats in
           // aggregate.ts), so no separate add-back is needed here.
-          const net = f.income - f.expense;
+          const amount = (v: number | undefined) => (v === undefined ? '…' : money(v));
+          const net = f.stats && f.stats.income - f.stats.expense;
           return (
-            <div className="framebox" key={key}>
+            <div className="framebox" key={f.key}>
               <div className="framehead">
                 <b>{f.label}</b>
-                <button onClick={() => removeWidget(key)} title="Remove widget">
+                <button onClick={() => removeWidget(f.key)} title="Remove widget">
                   ×
                 </button>
               </div>
@@ -586,7 +550,7 @@ export function Dashboard() {
                 }
               >
                 <span>Income</span>
-                <span className="amt-income">{money(f.income)}</span>
+                <span className="amt-income">{amount(f.stats?.income)}</span>
               </button>
               <button
                 className="framerow"
@@ -601,7 +565,7 @@ export function Dashboard() {
                 }
               >
                 <span>Expense</span>
-                <span className="amt-expense">{money(f.expense)}</span>
+                <span className="amt-expense">{amount(f.stats?.expense)}</span>
               </button>
               <button
                 className="framerow balance"
@@ -615,7 +579,9 @@ export function Dashboard() {
                 }
               >
                 <span>Balance</span>
-                <span className={net >= 0 ? 'positive' : ''}>{money(net)}</span>
+                <span className={net !== undefined && net >= 0 ? 'positive' : ''}>
+                  {amount(net)}
+                </span>
               </button>
             </div>
           );
@@ -646,13 +612,13 @@ export function Dashboard() {
         </div>
       )}
 
-      {dash?.balances?.length ? (
+      {balances?.length ? (
         <section className="card">
           <div className="cardhead">
             <h2>Account balances</h2>
           </div>
           <div className="balances">
-            {dash.balances.map((a) => {
+            {balances.map((a) => {
               const bal = a.balance_minor ?? a.opening_balance_minor;
               return (
                 <button
@@ -669,8 +635,29 @@ export function Dashboard() {
         </section>
       ) : null}
 
+      {(cards.includes('trend') || cards.includes('pace')) && (
+        <div className="widgetpair">
+          {cards.includes('trend') && (
+            <MonthlyTrend
+              {...chartProps}
+              onRemove={() => removeCard('trend')}
+              onOpenMonth={(m) =>
+                openActivity({
+                  accountId: accountFilter || undefined,
+                  from: m.from,
+                  to: m.to,
+                  label: `${m.label}${accountFilter ? ` · ${accountLabel}` : ''}`,
+                })
+              }
+            />
+          )}
+          {cards.includes('pace') && (
+            <SpendingPace {...chartProps} onRemove={() => removeCard('pace')} />
+          )}
+        </div>
+      )}
+
       <BreakdownCard
-        dashboard={dash}
         title="By category"
         emptyNoun="category"
         accountFilter={accountFilter}
@@ -695,18 +682,15 @@ export function Dashboard() {
         }}
       />
 
-      {activeBreakdowns.map((dim) => (
+      {cards.includes('method') && (
         <BreakdownCard
-          dashboard={dash}
-          key={dim}
-          hiddenIds={dim === 'method' ? closedMethodIds : undefined}
-          title={BREAKDOWN_DEFS[dim].title}
-          emptyNoun={BREAKDOWN_DEFS[dim].emptyNoun}
+          title={CARD_TITLES.method}
+          emptyNoun="payment method"
+          ready={historyLoaded}
+          hiddenIds={closedMethodIds}
           accountFilter={accountFilter}
           accountLabel={accountLabel}
-          fetcher={(from, to, acct, type, signal) =>
-            api.dashboardBreakdown(dim, from, to, acct, type, signal)
-          }
+          fetcher={methodTotals}
           buildFilter={(c, from, to, type) => ({
             methodId: c.id || undefined,
             type,
@@ -715,20 +699,40 @@ export function Dashboard() {
             to,
             label: `${c.name} · ${type}`,
           })}
-          onRemove={() => setActiveBreakdowns((cur) => cur.filter((d) => d !== dim))}
+          onRemove={() => removeCard('method')}
         />
-      ))}
+      )}
 
-      {(['method'] as const).filter((d) => !activeBreakdowns.includes(d)).length > 0 && (
+      {cards.includes('payee') && (
+        <BreakdownCard
+          title={CARD_TITLES.payee}
+          emptyNoun="payee"
+          ready={historyLoaded}
+          limit={8}
+          hideBalance
+          accountFilter={accountFilter}
+          accountLabel={accountLabel}
+          fetcher={payeeTotals}
+          buildFilter={(c, from, to, type) => ({
+            payeeId: c.id || undefined,
+            type,
+            accountId: accountFilter || undefined,
+            from,
+            to,
+            label: `${c.name} · ${type}`,
+          })}
+          onRemove={() => removeCard('payee')}
+        />
+      )}
+
+      {cards.length < CARDS.length && (
         <div className="addwidget">
-          <span>Add breakdown:</span>
-          {(['method'] as const)
-            .filter((d) => !activeBreakdowns.includes(d))
-            .map((d) => (
-              <button key={d} onClick={() => setActiveBreakdowns((cur) => [...cur, d])}>
-                <IconPlus size={13} /> {BREAKDOWN_DEFS[d].title}
-              </button>
-            ))}
+          <span>Add card:</span>
+          {CARDS.filter((c) => !cards.includes(c)).map((c) => (
+            <button key={c} onClick={() => setCards((cur) => [...cur, c])}>
+              <IconPlus size={13} /> {CARD_TITLES[c]}
+            </button>
+          ))}
         </div>
       )}
 

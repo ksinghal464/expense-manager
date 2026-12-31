@@ -1,7 +1,6 @@
 import type { TxView } from '../shared/types';
 
 export const PAGE_SIZE = 500;
-const MAX_PAGES = 40; // hard safety cap (~20k transactions)
 const MAX_ATTEMPTS = 3;
 
 export type HistoryPage = { rows: TxView[]; total: number };
@@ -22,15 +21,14 @@ export async function loadHistory(
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const first = await fetchPage(0);
     if (attempt === 0) onFirst?.(first.rows);
-    const pageCount = Math.min(Math.ceil(first.total / PAGE_SIZE), MAX_PAGES);
+    const pageCount = Math.ceil(first.total / PAGE_SIZE);
     const rest = await Promise.all(
       Array.from({ length: Math.max(0, pageCount - 1) }, (_, i) => fetchPage((i + 1) * PAGE_SIZE))
     );
     const byId = new Map<string, TxView>();
     for (const page of [first, ...rest]) for (const t of page.rows) byId.set(t.id, t);
     rows = [...byId.values()];
-    const expected = Math.min(first.total, MAX_PAGES * PAGE_SIZE);
-    if (rows.length === expected && rest.every((p) => p.total === first.total)) break;
+    if (rows.length === first.total && rest.every((p) => p.total === first.total)) break;
   }
   return rows;
 }

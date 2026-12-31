@@ -92,20 +92,6 @@ export const api = {
   logout: () => post<{ ok: boolean }>('/api/logout', {}),
   bootstrap: () => req<Bootstrap>('/api/bootstrap'),
   dashboard: (signal?: AbortSignal) => req<Dashboard>('/api/dashboard', { signal }),
-  dashboardFrame: (
-    from: string,
-    to?: string | null,
-    accountId?: string | null,
-    signal?: AbortSignal
-  ) =>
-    req<{ income: number; expense: number; refunded: number }>(
-      `/api/dashboard/frame?${new URLSearchParams({
-        from,
-        ...(to ? { to } : {}),
-        ...(accountId ? { accountId } : {}),
-      })}`,
-      { signal }
-    ),
   dashboardCategories: (
     from: string,
     to?: string | null,
@@ -115,24 +101,6 @@ export const api = {
   ) =>
     req<{ id: string | null; name: string; total: number }[]>(
       `/api/dashboard/categories?${new URLSearchParams({
-        from,
-        ...(to ? { to } : {}),
-        ...(accountId ? { accountId } : {}),
-        ...(type ? { type } : {}),
-      })}`,
-      { signal }
-    ),
-  dashboardBreakdown: (
-    by: 'method' | 'payee',
-    from: string,
-    to?: string | null,
-    accountId?: string | null,
-    type?: 'expense' | 'income',
-    signal?: AbortSignal
-  ) =>
-    req<{ id: string | null; name: string; total: number }[]>(
-      `/api/dashboard/breakdown?${new URLSearchParams({
-        by,
         from,
         ...(to ? { to } : {}),
         ...(accountId ? { accountId } : {}),
