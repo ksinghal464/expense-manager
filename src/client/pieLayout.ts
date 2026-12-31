@@ -129,7 +129,9 @@ export function layoutPie(
       const y = top ? 8 + row * LINE : height - 8 - row * LINE;
       const text = `${clip(p.slice.node.name, 15)} ${percent(p.slice.share)}`;
       const x = right ? PIE_WIDTH : 0;
-      const end = right ? x - textWidth(text, 11) - 4 : textWidth(text, 11) + 4;
+      // Room to spare, as a phone's own font can be wider than ours.
+      const gap = textWidth(text, 11) * 1.12 + 8;
+      const end = right ? x - gap : gap;
       const edge = point(cy, PIE_R - 4, p.mid);
       return {
         d,

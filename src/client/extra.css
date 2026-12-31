@@ -2487,8 +2487,12 @@ input[type='file']::file-selector-button:hover {
 }
 .pielist {
   min-width: 0;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) max-content max-content; /* 16 = dot + row padding */
+  column-gap: 8px;
 }
 .piecrumb {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2508,9 +2512,9 @@ input[type='file']::file-selector-button:hover {
 .pierow {
   width: 100%;
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr) 30px minmax(80px, auto);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 8px;
   padding: 6px;
   border: 0;
   border-radius: 6px;
@@ -2579,6 +2583,10 @@ input[type='file']::file-selector-button:hover {
     flex-wrap: wrap;
     gap: 8px 6px;
   }
+  .cardhead > :first-child {
+    flex: 1 1 0;
+    min-width: min-content; /* the line below the title wraps before the buttons move */
+  }
   .cardhead h2 {
     white-space: nowrap;
   }
@@ -2592,4 +2600,13 @@ input[type='file']::file-selector-button:hover {
     padding: 7px 8px;
     font-size: 12px;
   }
+}
+
+/* A crore-sized balance shrinks a little instead of leaving its tile. */
+.balances .balance {
+  container-type: inline-size;
+}
+.balances .balance b {
+  white-space: nowrap;
+  font-size: min(17px, 9.6cqi);
 }

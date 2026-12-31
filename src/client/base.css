@@ -112,13 +112,15 @@ p {
 }
 .bars {
   display: grid;
-  gap: 13px;
+  /* The amount column is as wide as the longest amount; the bars take what is left. */
+  grid-template-columns: 130px minmax(24px, 1fr) max-content;
+  gap: 13px 12px;
 }
 .bar {
   display: grid;
-  grid-template-columns: 130px 1fr 95px;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 12px;
   font-size: 13px;
 }
 .bar i {
@@ -137,6 +139,7 @@ p {
 }
 .bar b {
   text-align: right;
+  white-space: nowrap;
 }
 .tx {
   width: 100%;
@@ -892,8 +895,8 @@ nav .active {
   .stats > div {
     padding: 14px;
   }
-  .bar {
-    grid-template-columns: 95px 1fr 75px;
+  .bars {
+    grid-template-columns: minmax(60px, 95px) minmax(24px, 1fr) max-content;
   }
   .formgrid,
   .detailgrid {
