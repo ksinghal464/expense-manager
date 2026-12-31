@@ -149,7 +149,7 @@ export function categoryDisplayName(
   return parent ? `${parent.name} › ${c.name}` : c.name;
 }
 
-/** One expandable row of the dashboard "By category" card. */
+/** One expandable row of the dashboard "Categories" card. */
 export interface CategoryGroup {
   /** Main category id (or the bucket's own id for Transfer/Uncategorized/orphans). */
   id: string | null;

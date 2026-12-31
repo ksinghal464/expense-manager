@@ -65,7 +65,7 @@ function dateInputToExclusiveEndIso(dateStr: string): string {
 type BreakdownType = 'expense' | 'income' | 'balance';
 
 /**
- * "By category" / "By payment method" card: its own timeframe
+ * "Categories" / "Payment methods" card: its own timeframe
  * tabs (with a custom date range option) + Expense/Income/Balance toggle,
  * scoped to whatever account is selected above, with each bar clickable
  * through to Activity pre-filtered accordingly.
@@ -465,7 +465,7 @@ export function Dashboard() {
   const CARD_TITLES: Record<CardKey, string> = {
     trend: 'Monthly trend',
     pace: 'Spending pace',
-    method: 'By payment method',
+    method: 'Payment methods',
     payee: 'Top payees',
   };
 
@@ -619,7 +619,7 @@ export function Dashboard() {
       )}
 
       <BreakdownCard
-        title="By category"
+        title="Categories"
         emptyNoun="category"
         accountFilter={accountFilter}
         accountLabel={accountLabel}

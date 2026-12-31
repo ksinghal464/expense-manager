@@ -8,7 +8,7 @@ const percent = (share: number) =>
   share > 0 && share < 0.01 ? '<1%' : `${Math.round(share * 100)}%`;
 
 /**
- * "By category" as a pie, each slice carrying its name, with the exact amounts listed below. Choosing a category that has
+ * "Categories" as a pie, each slice carrying its name, with the exact amounts listed below. Choosing a category that has
  * subcategories shows those as the pie; anything else opens its entries.
  */
 export function CategoryPie({

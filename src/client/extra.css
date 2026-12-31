@@ -2573,3 +2573,23 @@ input[type='file']::file-selector-button:hover {
   --slot: var(--pie-6);
   --on-slot: var(--on-pie-deep);
 }
+/* Card titles stay on one line on phones: smaller buttons, moved below only if still too wide. */
+@media (max-width: 480px) {
+  .cardhead {
+    flex-wrap: wrap;
+    gap: 8px 6px;
+  }
+  .cardhead h2 {
+    white-space: nowrap;
+  }
+  .cardheadright {
+    gap: 2px;
+  }
+  .cardheadright .segmented {
+    gap: 4px;
+  }
+  .cardheadright .segmented button {
+    padding: 7px 8px;
+    font-size: 12px;
+  }
+}
