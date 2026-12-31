@@ -105,7 +105,7 @@ function BreakdownCard({
   onRemove?: () => void;
   /** Hide the Balance toggle (e.g. categories, where income − expense is meaningless). */
   hideBalance?: boolean;
-  /** Group flat rows into expandable parent/child rows (category card). */
+  /** Group flat rows under their main category and show them as a pie (category card). */
   group?: (rows: CategoryTotal[]) => CategoryGroup[];
   /** False while the data `fetcher` works from is still loading. */
   ready?: boolean;
@@ -121,14 +121,6 @@ function BreakdownCard({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const toggleExpanded = (k: string) =>
-    setExpanded((cur) => {
-      const next = new Set(cur);
-      if (next.has(k)) next.delete(k);
-      else next.add(k);
-      return next;
-    });
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState(todayInputValue());
   const [showCustom, setShowCustom] = useState(false);
@@ -175,44 +167,15 @@ function BreakdownCard({
     return () => controller.abort();
   }, [view, ready, fetcher, revision, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const max = Math.max(
-    ...(groups
-      ? groups.flatMap((g) => [g, ...g.children]).map((d) => Math.abs(d.total))
-      : data.map((d) => Math.abs(d.total))),
-    1
-  );
+  const max = Math.max(...data.map((d) => Math.abs(d.total)), 1);
   const drillType: 'expense' | 'income' = type === 'income' ? 'income' : 'expense';
-  const renderBar = (
-    c: CategoryTotal,
-    rowKey: string,
-    opts: { includeSubcategories?: boolean; child?: boolean; toggleKey?: string } = {}
-  ) => (
+  const renderBar = (c: CategoryTotal) => (
     <div
-      className={'bar' + (opts.child ? ' barchild' : '')}
-      key={rowKey}
-      onClick={() =>
-        openActivity(
-          buildFilter(c, from, to, drillType, { includeSubcategories: opts.includeSubcategories })
-        )
-      }
+      className="bar"
+      key={c.id ?? 'none'}
+      onClick={() => openActivity(buildFilter(c, from, to, drillType))}
     >
       <span className="barlabel">
-        {opts.toggleKey !== undefined ? (
-          <button
-            type="button"
-            className="bartoggle"
-            aria-expanded={expanded.has(opts.toggleKey)}
-            title={expanded.has(opts.toggleKey) ? 'Hide subcategories' : 'Show subcategories'}
-            onClick={(e) => {
-              e.stopPropagation();
-              toggleExpanded(opts.toggleKey!);
-            }}
-          >
-            {expanded.has(opts.toggleKey) ? '▾' : '▸'}
-          </button>
-        ) : groups && !opts.child ? (
-          <span className="bartoggle placeholder" aria-hidden="true" />
-        ) : null}
         <span className="barname">{c.name}</span>
       </span>
       <i
@@ -312,11 +275,8 @@ function BreakdownCard({
           </button>
         </div>
       ) : data.length ? (
-        <div
-          className={(groups ? 'piebars' : '') + (loading ? ' updating' : '')}
-          aria-busy={loading}
-        >
-          {groups && (
+        <div className={loading ? 'updating' : ''} aria-busy={loading}>
+          {groups ? (
             <CategoryPie
               groups={groups}
               onOpen={(c) =>
@@ -327,27 +287,9 @@ function BreakdownCard({
                 )
               }
             />
+          ) : (
+            <div className="bars">{data.map(renderBar)}</div>
           )}
-          <div className="bars">
-            {groups
-              ? groups.flatMap((g) => {
-                  const gKey = g.id ?? 'none';
-                  const hasKids = g.children.length > 0;
-                  const open = hasKids && expanded.has(gKey);
-                  return [
-                    renderBar(g, `g:${gKey}`, {
-                      includeSubcategories: g.includeSubcategories,
-                      toggleKey: hasKids ? gKey : undefined,
-                    }),
-                    ...(open
-                      ? g.children.map((ch) =>
-                          renderBar(ch, `c:${gKey}:${ch.id ?? 'none'}:${ch.name}`, { child: true })
-                        )
-                      : []),
-                  ];
-                })
-              : data.map((c) => renderBar(c, c.id ?? 'none'))}
-          </div>
         </div>
       ) : (
         <Empty

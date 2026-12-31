@@ -1189,7 +1189,6 @@ input[type='file'] {
 .bar b.negative {
   color: var(--danger);
 }
-/* --- expandable category groups (dashboard "By category") --- */
 .bar .barlabel {
   display: flex;
   align-items: center;
@@ -1200,34 +1199,6 @@ input[type='file'] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.bartoggle {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: none;
-  color: var(--text-3);
-  font-size: 11px;
-  line-height: 18px;
-}
-.bartoggle:hover {
-  background: var(--border);
-}
-.bartoggle.placeholder {
-  display: inline-block;
-}
-.bar.barchild {
-  font-size: 12px;
-  color: var(--text-2);
-}
-.bar.barchild .barlabel {
-  padding-left: 22px;
-}
-.bar.barchild i:not(.neg):after {
-  background: var(--accent-bar-2);
 }
 
 /* ============ compact density pass ============ */
@@ -2466,57 +2437,53 @@ input[type='file']::file-selector-button:hover {
   opacity: 0.55;
 }
 
-/* --- category pie: ring + list, beside the bars on wide screens --- */
-.piebars {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
-  gap: 22px 36px;
-  align-items: start;
-}
+/* --- category pie: names on the slices, amounts listed beside or below --- */
 .pie {
   display: grid;
-  grid-template-columns: 156px minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: 14px 40px;
   align-items: center;
 }
-.piering {
-  position: relative;
-}
-.piering svg {
+.pie svg {
   display: block;
   width: 100%;
-  transform: rotate(-90deg); /* first slice starts at the top */
+  max-width: 400px;
+  margin: 0 auto;
+  user-select: none;
 }
-.piering circle {
-  fill: none;
-  stroke: var(--slot);
-  stroke-width: 17;
-  pointer-events: stroke;
+.pie g {
   cursor: pointer;
 }
-.piering circle.dim {
-  opacity: 0.35;
+.pie g.dim {
+  opacity: 0.4;
 }
-.piecentre {
-  position: absolute;
-  inset: 21%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
+.pie g path {
+  fill: var(--slot);
+  stroke: var(--surface);
+  stroke-width: 2px;
+}
+.pie g path.leader {
+  fill: none;
+  stroke: var(--text-4);
+  stroke-width: 1px;
+}
+.pie text {
+  fill: var(--on-slot);
+  font-weight: 600;
+}
+.pie text.outside {
+  fill: var(--text-2);
+}
+.pie text.piecentre {
+  fill: var(--text-2);
+  font-size: 12px;
+  font-weight: 400;
   pointer-events: none;
 }
-.piecentre b {
+.pie text .amount {
+  fill: var(--text);
   font-size: 18px;
-}
-.piecentre span {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  color: var(--text-2);
+  font-weight: 700;
 }
 .pielist {
   min-width: 0;
@@ -2579,33 +2546,30 @@ input[type='file']::file-selector-button:hover {
   font-variant-numeric: tabular-nums;
 }
 .slot0 {
-  --slot: var(--text-4);
+  --slot: var(--pie-rest);
+  --on-slot: var(--on-pie);
 }
 .slot1 {
   --slot: var(--pie-1);
+  --on-slot: var(--on-pie-deep);
 }
 .slot2 {
   --slot: var(--pie-2);
+  --on-slot: var(--on-pie);
 }
 .slot3 {
   --slot: var(--pie-3);
+  --on-slot: var(--on-pie);
 }
 .slot4 {
   --slot: var(--pie-4);
+  --on-slot: var(--on-pie);
 }
 .slot5 {
   --slot: var(--pie-5);
+  --on-slot: var(--on-pie);
 }
 .slot6 {
   --slot: var(--pie-6);
-}
-@media (max-width: 480px) {
-  .pie {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-  }
-  .piering {
-    width: 190px;
-    margin: 0 auto;
-  }
+  --on-slot: var(--on-pie-deep);
 }

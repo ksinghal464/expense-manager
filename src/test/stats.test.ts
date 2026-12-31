@@ -247,9 +247,11 @@ describe('category pie', () => {
     expect(names(['Food|Food'])).toEqual(['Groceries', 'Dining']);
     expect(names(['rest'])).toEqual(['C40', 'C10']);
     expect(resolvePie(groups.slice(1), ['Food|Food']).trail).toEqual([]);
-    expect(pieSlices(resolvePie([group('Refunded', -50)], []).nodes)).toEqual({
-      slices: [],
-      total: 0,
-    });
+    const only = pieSlices(resolvePie([group('Refunded', -50)], []).nodes);
+    expect([only.slices, only.total, only.refunded.map((n) => n.name)]).toEqual([
+      [],
+      0,
+      ['Refunded'],
+    ]);
   });
 });

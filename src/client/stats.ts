@@ -217,13 +217,18 @@ export const PIE_SLICES = 6;
 /**
  * Slices for one level, largest first, with everything past the sixth folded
  * into one. Amounts at or below zero (refunds larger than the spending) can't
- * be drawn as a share and are left out.
+ * be drawn as a share and are returned separately, as `refunded`.
  */
-export function pieSlices(nodes: PieNode[]): { slices: PieSlice[]; total: number } {
+export function pieSlices(nodes: PieNode[]): {
+  slices: PieSlice[];
+  total: number;
+  refunded: PieNode[];
+} {
   const positive = foldRest(nodes);
   const total = positive.reduce((s, n) => s + n.total, 0);
   return {
     total,
+    refunded: nodes.filter((n) => n.total <= 0),
     slices: positive.map((node, i) => ({
       node,
       share: node.total / total,

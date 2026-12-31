@@ -30,7 +30,6 @@
   --accent-soft: #eef4fb;
   --accent-border: #b9d3f2;
   --accent-bar: #4c83c3;
-  --accent-bar-2: #8fb1d9;
   --accent-glow: #1677d23a;
   --on-accent: #ffffff;
   --focus: #6c9bd1;
@@ -42,12 +41,15 @@
   /* charts: checked for colour-blind separation and contrast on --surface */
   --chart-expense: #1769d1;
   /* pie slices: the order matters, neighbours were checked against each other */
-  --pie-1: #257de0;
+  --pie-1: #1b6fd0;
   --pie-2: #f47230;
   --pie-3: #00b894;
   --pie-4: #f2a600;
   --pie-5: #ee7fac;
-  --pie-6: #008a17;
+  --pie-6: #008016;
+  --pie-rest: #a3aebd;
+  --on-pie: #17212e;
+  --on-pie-deep: #ffffff;
 
   /* status */
   --positive: #16845a;
@@ -120,7 +122,6 @@
   --accent-soft: #172a42;
   --accent-border: #2a4a72;
   --accent-bar: #5b93d6;
-  --accent-bar-2: #3a6697;
   --accent-glow: #4b93ea40;
   --on-accent: #ffffff;
   --focus: #5b93d6;
@@ -135,6 +136,9 @@
   --pie-4: #d28e05;
   --pie-5: #e24d8b;
   --pie-6: #0aac23;
+  --pie-rest: #7d899b;
+  --on-pie: #0b1016;
+  --on-pie-deep: #0b1016;
 
   --positive: #42c08c;
   --positive-soft: #12281f;

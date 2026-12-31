@@ -2,16 +2,14 @@ import { useMemo, useState } from 'react';
 import { money } from './lib';
 import type { CategoryGroup } from './lib';
 import { compactMoney, pieSlices, resolvePie, type PieNode } from './stats';
+import { layoutPie, PIE_WIDTH } from './pieLayout';
 
 const percent = (share: number) =>
   share > 0 && share < 0.01 ? '<1%' : `${Math.round(share * 100)}%`;
 
-/** Visible gap between slices, in hundredths of the circle. */
-const GAP = 0.6;
-
 /**
- * "By category" as a ring with its own list. Choosing a category that has
- * subcategories shows those as the ring; anything else opens its entries.
+ * "By category" as a pie, each slice carrying its name, with the exact amounts listed below. Choosing a category that has
+ * subcategories shows those as the pie; anything else opens its entries.
  */
 export function CategoryPie({
   groups,
@@ -24,8 +22,8 @@ export function CategoryPie({
   const [hover, setHover] = useState<string | null>(null);
   // The path is kept as keys, so another month still shows the same category.
   const { nodes, trail } = useMemo(() => resolvePie(groups, path), [groups, path]);
-  const { slices, total } = useMemo(() => pieSlices(nodes), [nodes]);
-  if (!total) return null;
+  const { slices, total, refunded } = useMemo(() => pieSlices(nodes), [nodes]);
+  const { height, cy, shapes } = useMemo(() => layoutPie(slices, percent), [slices]);
 
   const parent = trail[trail.length - 1];
   const go = (keys: string[]) => {
@@ -41,38 +39,50 @@ export function CategoryPie({
     );
   const shown = slices.find((s) => s.node.key === hover);
 
-  let start = 0;
   return (
     <div className="pie">
-      <div className="piering" onPointerLeave={() => setHover(null)}>
-        <svg viewBox="0 0 100 100" aria-hidden="true">
-          {slices.map(({ node, share, slot }) => {
-            const at = start;
-            start += share * 100;
-            const gap = slices.length > 1 ? GAP : 0;
-            const length = Math.max(share * 100 - gap, 0.3);
+      {total > 0 && (
+        <svg
+          viewBox={`0 0 ${PIE_WIDTH} ${height}`}
+          aria-hidden="true"
+          onPointerLeave={() => setHover(null)}
+        >
+          {slices.map(({ node, slot }, i) => {
+            const { d, label } = shapes[i];
+            const top = label.y - ((label.lines.length - 1) * 15) / 2;
             return (
-              <circle
+              <g
                 key={node.key}
                 className={`slot${slot}${shown && shown.node !== node ? ' dim' : ''}`}
-                cx="50"
-                cy="50"
-                r="40"
-                pathLength="100"
-                strokeDasharray={`${length} ${100 - length}`}
-                strokeDashoffset={-(at + gap / 2)}
                 onPointerEnter={() => setHover(node.key)}
                 onClick={() => choose(node)}
-              />
+              >
+                <path d={d} />
+                {label.outside && <path className="leader" d={label.outside.leader} />}
+                <text
+                  className={label.outside ? 'outside' : ''}
+                  fontSize={label.size}
+                  textAnchor={label.outside?.anchor ?? 'middle'}
+                >
+                  {label.lines.map((line, n) => (
+                    <tspan key={n} x={label.x} y={top + n * 15} dy="0.35em">
+                      {line}
+                    </tspan>
+                  ))}
+                </text>
+              </g>
             );
           })}
+          <text className="piecentre" textAnchor="middle" x={PIE_WIDTH / 2}>
+            <tspan x={PIE_WIDTH / 2} y={cy - 9}>
+              {shown ? percent(shown.share) : 'Total'}
+            </tspan>
+            <tspan className="amount" x={PIE_WIDTH / 2} y={cy + 11}>
+              {compactMoney(shown ? shown.node.total : total)}
+            </tspan>
+          </text>
         </svg>
-        <div className="piecentre">
-          <span>{shown ? shown.node.name : parent ? parent.name : 'Total'}</span>
-          <b>{compactMoney(shown ? shown.node.total : total)}</b>
-          {shown && <span>{percent(shown.share)}</span>}
-        </div>
-      </div>
+      )}
       <div className="pielist">
         <div className="piecrumb">
           {parent ? (
@@ -107,6 +117,14 @@ export function CategoryPie({
               {node.children?.length ? ' ›' : ''}
             </span>
             <em>{percent(share)}</em>
+            <b>{money(node.total)}</b>
+          </button>
+        ))}
+        {refunded.map((node) => (
+          <button key={node.key} className="pierow" onClick={() => open(node)}>
+            <i />
+            <span>{node.name}</span>
+            <em />
             <b>{money(node.total)}</b>
           </button>
         ))}
