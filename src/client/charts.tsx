@@ -115,7 +115,7 @@ export function MonthlyTrend({
     () => (ready ? monthlyTotals(transactions, count, accountId) : []),
     [ready, transactions, count, accountId]
   );
-  const ticks = axisTicks(Math.max(0, ...months.flatMap((m) => [m.income, m.expense])));
+  const ticks = axisTicks(Math.max(0, ...months.map((m) => m.expense)));
   const top = ticks[ticks.length - 1];
   const height = (v: number) => `${top ? (Math.max(0, v) / top) * 100 : 0}%`;
   const hovered = hover !== null ? months[hover] : undefined;
@@ -123,7 +123,7 @@ export function MonthlyTrend({
   return (
     <ChartCard
       title="Monthly trend"
-      sub={`${accountLabel} · tap a month to see its entries`}
+      sub={`Expense · ${accountLabel}`}
       onRemove={onRemove}
       tools={
         <div className="segmented small">
@@ -138,30 +138,21 @@ export function MonthlyTrend({
       {!ready ? (
         <div className="chartwait">Loading…</div>
       ) : !top ? (
-        <Empty text={`Nothing recorded in the last ${count} months.`} />
+        <Empty text={`No expense recorded in the last ${count} months.`} />
       ) : (
         <>
-          <div className="chartlegend">
-            <span>
-              <i className="key income" /> Income
-            </span>
-            <span>
-              <i className="key expense" /> Expense
-            </span>
-          </div>
           <div className="chart">
             <Grid ticks={ticks} />
             <div className="chartcols" onPointerLeave={() => setHover(null)}>
               {months.map((m, i) => (
                 <button
                   key={m.from}
-                  aria-label={`${m.label}: income ${money(m.income)}, expense ${money(m.expense)}. Show entries.`}
+                  aria-label={`${m.label}: expense ${money(m.expense)}. Show entries.`}
                   onClick={() => onOpenMonth(m)}
                   onPointerEnter={() => setHover(i)}
                   onFocus={() => setHover(i)}
                   onBlur={() => setHover(null)}
                 >
-                  <i className="income" style={{ height: height(m.income) }} />
                   <i className="expense" style={{ height: height(m.expense) }} />
                   <span>{m.short}</span>
                 </button>
@@ -171,24 +162,13 @@ export function MonthlyTrend({
               <Tip
                 at={((hover! + 0.5) / months.length) * 100}
                 title={hovered.label}
-                rows={[
-                  ['income', 'income', money(hovered.income)],
-                  ['expense', 'expense', money(hovered.expense)],
-                  ['none', 'net', money(hovered.income - hovered.expense)],
-                ]}
+                rows={[['expense', 'expense', money(hovered.expense)]]}
               />
             )}
           </div>
           <DataTable
-            head={['Month', 'Income', 'Expense', 'Net']}
-            rows={[...months]
-              .reverse()
-              .map((m) => [
-                m.label,
-                money(m.income),
-                money(m.expense),
-                money(m.income - m.expense),
-              ])}
+            head={['Month', 'Expense']}
+            rows={[...months].reverse().map((m) => [m.label, money(m.expense)])}
           />
         </>
       )}

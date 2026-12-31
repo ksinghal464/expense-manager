@@ -192,3 +192,97 @@ export function compactMoney(minor: number): string {
   if (v >= 1e3) return `₹${short(v / 1e3)}K`;
   return `₹${short(v)}`;
 }
+
+/** One slice of the category pie, or one level inside it. */
+export type PieNode = {
+  key: string;
+  id: string | null;
+  name: string;
+  total: number;
+  includeSubcategories?: boolean;
+  /** What choosing this slice shows next. */
+  children?: PieNode[];
+  /** The "everything smaller" slice, which is not a category of its own. */
+  rest?: boolean;
+};
+export type PieSlice = {
+  node: PieNode;
+  share: number;
+  /** Colour, 1-6; 0 = the rest. */ slot: number;
+};
+
+/** Named slices per level: as many colours as stay easy to tell apart. */
+export const PIE_SLICES = 6;
+
+/**
+ * Slices for one level, largest first, with everything past the sixth folded
+ * into one. Amounts at or below zero (refunds larger than the spending) can't
+ * be drawn as a share and are left out.
+ */
+export function pieSlices(nodes: PieNode[]): { slices: PieSlice[]; total: number } {
+  const positive = foldRest(nodes);
+  const total = positive.reduce((s, n) => s + n.total, 0);
+  return {
+    total,
+    slices: positive.map((node, i) => ({
+      node,
+      share: node.total / total,
+      slot: i < PIE_SLICES ? i + 1 : 0,
+    })),
+  };
+}
+
+function foldRest(nodes: PieNode[]): PieNode[] {
+  const sorted = nodes.filter((n) => n.total > 0).sort((a, b) => b.total - a.total);
+  // A single leftover is shown as itself (in the neutral colour) rather than as "1 smaller".
+  if (sorted.length <= PIE_SLICES + 1) return sorted;
+  const children = sorted.slice(PIE_SLICES);
+  return [
+    ...sorted.slice(0, PIE_SLICES),
+    {
+      key: 'rest',
+      id: null,
+      name: `${children.length} smaller`,
+      total: children.reduce((s, n) => s + n.total, 0),
+      children,
+      rest: true,
+    },
+  ];
+}
+
+type PieGroup = {
+  id: string | null;
+  name: string;
+  total: number;
+  includeSubcategories: boolean;
+  children: { id: string | null; name: string; total: number }[];
+};
+
+/** Follow `path` (slice keys) into the groups, stopping where it no longer leads anywhere. */
+export function resolvePie(
+  groups: PieGroup[],
+  path: string[]
+): { nodes: PieNode[]; trail: PieNode[] } {
+  const node = (c: { id: string | null; name: string; total: number }): PieNode => ({
+    key: `${c.id ?? ''}|${c.name}`,
+    id: c.id,
+    name: c.name,
+    total: c.total,
+  });
+  let nodes = groups.map((g): PieNode => ({
+    ...node(g),
+    includeSubcategories: g.includeSubcategories,
+    children: g.children.length
+      ? // The amount booked on the category itself; its name is already in the heading.
+        g.children.map((c) => (c.id === g.id ? { ...node(c), name: 'No subcategory' } : node(c)))
+      : undefined,
+  }));
+  const trail: PieNode[] = [];
+  for (const key of path) {
+    const next = foldRest(nodes).find((n) => n.key === key) ?? nodes.find((n) => n.key === key);
+    if (!next?.children?.some((c) => c.total > 0)) break;
+    trail.push(next);
+    nodes = next.children;
+  }
+  return { nodes, trail };
+}

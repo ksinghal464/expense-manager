@@ -7,6 +7,7 @@ import type { CategoryGroup } from './lib';
 import { Empty, Err } from './ui';
 import { accountBalances, entityTotals, rangeStats } from './stats';
 import { MonthlyTrend, SpendingPace } from './charts';
+import { CategoryPie } from './CategoryPie';
 import { CARDS, LAYOUT_KEY, parseLayout, type CardKey, type CustomWidget } from './dashboardLayout';
 import { TxRow } from './TxRow';
 import { periodStart, PERIOD_PRESETS } from '../shared/period';
@@ -311,25 +312,42 @@ function BreakdownCard({
           </button>
         </div>
       ) : data.length ? (
-        <div className={'bars' + (loading ? ' updating' : '')} aria-busy={loading}>
-          {groups
-            ? groups.flatMap((g) => {
-                const gKey = g.id ?? 'none';
-                const hasKids = g.children.length > 0;
-                const open = hasKids && expanded.has(gKey);
-                return [
-                  renderBar(g, `g:${gKey}`, {
-                    includeSubcategories: g.includeSubcategories,
-                    toggleKey: hasKids ? gKey : undefined,
-                  }),
-                  ...(open
-                    ? g.children.map((ch) =>
-                        renderBar(ch, `c:${gKey}:${ch.id ?? 'none'}:${ch.name}`, { child: true })
-                      )
-                    : []),
-                ];
-              })
-            : data.map((c) => renderBar(c, c.id ?? 'none'))}
+        <div
+          className={(groups ? 'piebars' : '') + (loading ? ' updating' : '')}
+          aria-busy={loading}
+        >
+          {groups && (
+            <CategoryPie
+              groups={groups}
+              onOpen={(c) =>
+                openActivity(
+                  buildFilter(c, from, to, drillType, {
+                    includeSubcategories: c.includeSubcategories,
+                  })
+                )
+              }
+            />
+          )}
+          <div className="bars">
+            {groups
+              ? groups.flatMap((g) => {
+                  const gKey = g.id ?? 'none';
+                  const hasKids = g.children.length > 0;
+                  const open = hasKids && expanded.has(gKey);
+                  return [
+                    renderBar(g, `g:${gKey}`, {
+                      includeSubcategories: g.includeSubcategories,
+                      toggleKey: hasKids ? gKey : undefined,
+                    }),
+                    ...(open
+                      ? g.children.map((ch) =>
+                          renderBar(ch, `c:${gKey}:${ch.id ?? 'none'}:${ch.name}`, { child: true })
+                        )
+                      : []),
+                  ];
+                })
+              : data.map((c) => renderBar(c, c.id ?? 'none'))}
+          </div>
         </div>
       ) : (
         <Empty
@@ -643,10 +661,11 @@ export function Dashboard() {
               onRemove={() => removeCard('trend')}
               onOpenMonth={(m) =>
                 openActivity({
+                  type: 'expense',
                   accountId: accountFilter || undefined,
                   from: m.from,
                   to: m.to,
-                  label: `${m.label}${accountFilter ? ` · ${accountLabel}` : ''}`,
+                  label: `${m.label} · expense${accountFilter ? ` · ${accountLabel}` : ''}`,
                 })
               }
             />

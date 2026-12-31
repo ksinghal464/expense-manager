@@ -10,6 +10,8 @@ import {
   compactMoney,
   entityTotals,
   monthlyTotals,
+  pieSlices,
+  resolvePie,
   rangeStats,
   spendingPace,
 } from '../client/stats';
@@ -203,6 +205,51 @@ describe('parseLayout', () => {
       totals: [],
       customWidgets: [],
       cards: ['trend', 'payee'],
+    });
+  });
+});
+
+describe('category pie', () => {
+  const group = (name: string, total: number, children: [string, number][] = []) => ({
+    id: name,
+    name,
+    total,
+    includeSubcategories: true,
+    children: children.map(([n, t]) => ({ id: n, name: n, total: t })),
+  });
+  const groups = [
+    group('Food', 500, [
+      ['Groceries', 300],
+      ['Dining', 200],
+    ]),
+    group('Refunded', -50),
+    ...[90, 80, 70, 60, 50, 40, 10].map((t) => group(`C${t}`, t)),
+  ];
+
+  it('keeps the six largest and folds the others, without losing any amount', () => {
+    const { slices, total } = pieSlices(resolvePie(groups, []).nodes);
+    expect(slices.map((s) => [s.node.name, s.node.total, s.slot])).toEqual([
+      ['Food', 500, 1],
+      ['C90', 90, 2],
+      ['C80', 80, 3],
+      ['C70', 70, 4],
+      ['C60', 60, 5],
+      ['C50', 50, 6],
+      ['2 smaller', 50, 0],
+    ]);
+    expect(total).toBe(900);
+    expect(slices.reduce((s, x) => s + x.share, 0)).toBeCloseTo(1);
+  });
+
+  it('opens a category and the folded rest, and backs out when a category is gone', () => {
+    const names = (path: string[], from = groups) =>
+      pieSlices(resolvePie(from, path).nodes).slices.map((s) => s.node.name);
+    expect(names(['Food|Food'])).toEqual(['Groceries', 'Dining']);
+    expect(names(['rest'])).toEqual(['C40', 'C10']);
+    expect(resolvePie(groups.slice(1), ['Food|Food']).trail).toEqual([]);
+    expect(pieSlices(resolvePie([group('Refunded', -50)], []).nodes)).toEqual({
+      slices: [],
+      total: 0,
     });
   });
 });
