@@ -36,6 +36,14 @@ export const IconHome = make(
     <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
   </>
 );
+export const IconDownload = make(
+  'Download',
+  <>
+    <path d="M12 3v12" />
+    <path d="m7 10 5 5 5-5" />
+    <path d="M4 20h16" />
+  </>
+);
 export const IconList = make(
   'List',
   <>

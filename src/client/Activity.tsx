@@ -4,8 +4,9 @@ import { api } from './api';
 import type { SearchOptions } from './api';
 import { useDebounce, categoryRoots, categoryChildren, categoryDisplayName, money } from './lib';
 import { Empty } from './ui';
-import { IconFilter, IconSearch, IconX } from './icons';
+import { IconDownload, IconFilter, IconSearch, IconX } from './icons';
 import { TxRow } from './TxRow';
+import { exportExcel } from './excel';
 import {
   istDateTimeToUTC,
   toISTDate,
@@ -50,8 +51,18 @@ const DATE_PRESETS: { key: string; label: string; from: () => string; to: () => 
   ];
 
 export function Activity() {
-  const { transactions, accounts, methods, categories, payees, tags, open, route, setActivity } =
-    useStore();
+  const {
+    transactions,
+    accounts,
+    methods,
+    categories,
+    payees,
+    tags,
+    open,
+    route,
+    setActivity,
+    toast,
+  } = useStore();
   // Filters, search and list page live in the URL (see route.ts) so a reload or
   // the back button returns to the same view.
   const af = route.activity;
@@ -262,6 +273,20 @@ export function Activity() {
   );
   const hiddenClosed = filtered.length - visible.length;
 
+  // Exports exactly the entries counted above the list, across all its pages.
+  const [exporting, setExporting] = useState(false);
+  const doExport = async () => {
+    setExporting(true);
+    try {
+      await exportExcel(visible, categories);
+      toast(`Exported ${visible.length} ${visible.length === 1 ? 'entry' : 'entries'}`);
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Export failed');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   // Limit DOM work only; balances and totals above still use every matching row.
   const pageCount = Math.max(1, Math.ceil(visible.length / 50));
   const listPage = Math.min(af.page || 0, pageCount - 1);
@@ -470,6 +495,14 @@ export function Activity() {
             onClick={() => setShowFilters((v) => !v)}
           >
             <IconFilter size={14} /> Filters{advancedFilterCount ? ` (${advancedFilterCount})` : ''}
+          </button>
+          <button
+            className="outline filtersbtn"
+            title="Download the entries shown here as an Excel file"
+            onClick={doExport}
+            disabled={exporting || !visible.length}
+          >
+            <IconDownload size={14} /> {exporting ? 'Exporting…' : 'Export'}
           </button>
         </div>
       </div>
