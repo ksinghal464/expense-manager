@@ -139,41 +139,6 @@ export function monthlyTotals(
   return months;
 }
 
-export type Pace = {
-  /** Running expense total at the end of each day, from day 1 up to today. */
-  current: number[];
-  /** The same for every day of last month. */
-  previous: number[];
-  currentLabel: string;
-  previousLabel: string;
-  /** Last month's running total on today's date (its last day if it was shorter). */
-  previousSoFar: number;
-};
-
-export function spendingPace(txs: TxView[], accountId?: string, nowMs = Date.now()): Pace {
-  const now = istParts(nowMs);
-  const [prevFrom, curFrom, curTo] = [-1, 0, 1].map((n) => monthStart(now.y, now.m + n));
-  const running = (from: string, to: string, days: number) => {
-    const perDay = new Array<number>(days).fill(0);
-    for (const t of txs) {
-      if (!inScope(t, from, to, accountId)) continue;
-      const day = istParts(Date.parse(t.occurred_at)).d;
-      if (day <= days) perDay[day - 1] += effect(t).expense;
-    }
-    let sum = 0;
-    return perDay.map((v) => (sum += v));
-  };
-  const prev = new Date(Date.UTC(now.y, now.m, 0)); // last day of last month
-  const previous = running(prevFrom, curFrom, prev.getUTCDate());
-  return {
-    current: running(curFrom, curTo, now.d),
-    previous,
-    currentLabel: MONTHS[now.m],
-    previousLabel: MONTHS[prev.getUTCMonth()],
-    previousSoFar: previous[Math.min(now.d, previous.length) - 1],
-  };
-}
-
 /** Round axis values from 0 to at least `max` (minor units), in about four steps. */
 export function axisTicks(max: number): number[] {
   if (max <= 0) return [0];

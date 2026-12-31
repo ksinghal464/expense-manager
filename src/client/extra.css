@@ -2235,41 +2235,11 @@ input[type='file']::file-selector-button:hover {
 }
 
 /* --- Home charts --- */
-.widgetpair {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
-  gap: 0 12px;
-  align-items: start;
-}
-.widgetpair > .card {
-  min-width: 0;
-}
 .chartwait {
   height: 232px;
   display: grid;
   place-items: center;
   color: var(--text-3);
-}
-.chartheadline {
-  margin-bottom: 8px;
-  font-size: 13px;
-  color: var(--text-2);
-}
-.chartheadline strong {
-  font-size: 22px;
-  color: var(--text);
-  margin-right: 6px;
-}
-.chartlegend {
-  display: flex;
-  gap: 14px;
-  font-size: 12px;
-  color: var(--text-2);
-}
-.chartlegend span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 .key {
   display: inline-block;
@@ -2281,9 +2251,6 @@ input[type='file']::file-selector-button:hover {
 .key.expense,
 .chartcols i.expense {
   background: var(--chart-expense);
-}
-.key.previous {
-  background: var(--text-4);
 }
 .chart {
   position: relative;
@@ -2330,57 +2297,14 @@ input[type='file']::file-selector-button:hover {
 }
 .chartcols i {
   width: 60%;
-  max-width: 24px;
+  max-width: 36px;
   border-radius: 4px 4px 0 0;
 }
-.chartcols button > span,
-.chartline > span {
+.chartcols button > span {
   position: absolute;
   top: calc(100% + 6px);
   font-size: 11px;
   color: var(--text-3);
-}
-.chartline {
-  position: absolute;
-  inset: 0;
-  touch-action: pan-y;
-}
-.chartline > span {
-  transform: translateX(-50%);
-}
-.chartline svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-.chartline polyline {
-  fill: none;
-  stroke-width: 2px;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-  vector-effect: non-scaling-stroke;
-}
-.chartline polyline.expense {
-  stroke: var(--chart-expense);
-}
-.chartline polyline.previous {
-  stroke: var(--text-4);
-}
-.chartline .dot {
-  position: absolute;
-  width: 12px;
-  height: 12px;
-  margin: 0 0 -6px -6px;
-  border: 2px solid var(--surface);
-  border-radius: 50%;
-  background: var(--chart-expense);
-}
-.chartline .crosshair {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  border-left: 1px solid var(--border-strong);
 }
 .charttip {
   position: absolute;

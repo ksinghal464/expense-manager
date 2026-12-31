@@ -1,7 +1,7 @@
-import { useMemo, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { money } from './lib';
 import { Empty } from './ui';
-import { axisTicks, compactMoney, monthlyTotals, spendingPace, type MonthTotal } from './stats';
+import { axisTicks, compactMoney, monthlyTotals, type MonthTotal } from './stats';
 import type { TxView } from '../shared/types';
 
 function ChartCard({
@@ -93,14 +93,6 @@ function Tip({ at, title, rows }: { at: number; title: string; rows: [string, st
   );
 }
 
-type ChartProps = {
-  transactions: TxView[];
-  ready: boolean;
-  accountId?: string;
-  accountLabel?: string;
-  onRemove: () => void;
-};
-
 export function MonthlyTrend({
   transactions,
   ready,
@@ -108,7 +100,14 @@ export function MonthlyTrend({
   accountLabel,
   onRemove,
   onOpenMonth,
-}: ChartProps & { onOpenMonth: (m: MonthTotal) => void }) {
+}: {
+  transactions: TxView[];
+  ready: boolean;
+  accountId?: string;
+  accountLabel?: string;
+  onRemove: () => void;
+  onOpenMonth: (m: MonthTotal) => void;
+}) {
   const [count, setCount] = useState(6);
   const [hover, setHover] = useState<number | null>(null);
   const months = useMemo(
@@ -169,127 +168,6 @@ export function MonthlyTrend({
           <DataTable
             head={['Month', 'Expense']}
             rows={[...months].reverse().map((m) => [m.label, money(m.expense)])}
-          />
-        </>
-      )}
-    </ChartCard>
-  );
-}
-
-export function SpendingPace({
-  transactions,
-  ready,
-  accountId,
-  accountLabel,
-  onRemove,
-}: ChartProps) {
-  const [day, setDay] = useState<number | null>(null); // 0-based, under the pointer
-  const pace = useMemo(
-    () => (ready ? spendingPace(transactions, accountId) : null),
-    [ready, transactions, accountId]
-  );
-  const head = { title: 'Spending pace', onRemove };
-  if (!pace)
-    return (
-      <ChartCard {...head} sub={`${accountLabel} · this month against last month`}>
-        <div className="chartwait">Loading…</div>
-      </ChartCard>
-    );
-
-  const { current, previous, currentLabel, previousLabel, previousSoFar } = pace;
-  const days = Math.max(31, previous.length);
-  const ticks = axisTicks(Math.max(0, ...current, ...previous));
-  const top = ticks[ticks.length - 1];
-  const x = (i: number) => (i / (days - 1)) * 100;
-  const y = (v: number) => (top ? (Math.max(0, v) / top) * 100 : 0); // % up from the baseline
-  const path = (vals: number[]) => vals.map((v, i) => `${x(i)},${100 - y(v)}`).join(' ');
-  const spent = current[current.length - 1];
-  const diff = spent - previousSoFar;
-
-  const onPointer = (e: PointerEvent<HTMLDivElement>) => {
-    const box = e.currentTarget.getBoundingClientRect();
-    const i = Math.round(((e.clientX - box.left) / box.width) * (days - 1));
-    setDay(Math.max(0, Math.min(days - 1, i)));
-  };
-  const onKey = (e: KeyboardEvent) => {
-    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-    if (!step) return;
-    e.preventDefault();
-    setDay((d) => Math.max(0, Math.min(days - 1, (d ?? current.length - 1) + step)));
-  };
-  const at = (vals: number[], i: number) => (i < vals.length ? money(vals[i]) : '—');
-
-  return (
-    <ChartCard {...head} sub={`${accountLabel} · this month against last month`}>
-      {!top ? (
-        <Empty text="No spending recorded this month or last month." />
-      ) : (
-        <>
-          <div className="chartheadline">
-            <strong>{money(spent)}</strong>
-            <span>
-              spent by {current.length} {currentLabel} ·{' '}
-              {diff === 0
-                ? `same as ${previousLabel} by this day`
-                : `${money(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than ${previousLabel} by this day`}
-            </span>
-          </div>
-          <div className="chartlegend">
-            <span>
-              <i className="key expense" /> {currentLabel}
-            </span>
-            <span>
-              <i className="key previous" /> {previousLabel}
-            </span>
-          </div>
-          <div className="chart">
-            <Grid ticks={ticks} />
-            <div
-              className="chartline"
-              tabIndex={0}
-              role="group"
-              aria-label="Running spending by day. Use the left and right arrow keys to read each day."
-              onPointerMove={onPointer}
-              onPointerDown={onPointer}
-              onPointerLeave={() => setDay(null)}
-              onBlur={() => setDay(null)}
-              onKeyDown={onKey}
-            >
-              <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                <polyline className="previous" points={path(previous)} />
-                <polyline className="expense" points={path(current)} />
-              </svg>
-              <i
-                className="dot"
-                style={{ left: `${x(current.length - 1)}%`, bottom: `${y(spent)}%` }}
-              />
-              {day !== null && <i className="crosshair" style={{ left: `${x(day)}%` }} />}
-              {[1, 8, 15, 22, 29].map((d) => (
-                <span key={d} style={{ left: `${x(d - 1)}%` }} aria-hidden="true">
-                  {d}
-                </span>
-              ))}
-              {day !== null && (
-                <div aria-live="polite">
-                  <Tip
-                    at={x(day)}
-                    title={`Day ${day + 1}`}
-                    rows={[
-                      ['expense', currentLabel, at(current, day)],
-                      ['previous', previousLabel, at(previous, day)],
-                    ]}
-                  />
-                </div>
-              )}
-            </div>
-          </div>
-          <DataTable
-            head={['Day', currentLabel, previousLabel]}
-            rows={Array.from({ length: Math.max(current.length, previous.length) }, (_, i) => [
-              String(i + 1),
-              at(current, i),
-              at(previous, i),
-            ])}
           />
         </>
       )}

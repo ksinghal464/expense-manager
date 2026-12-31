@@ -1,7 +1,7 @@
 export type CustomWidget = { key: string; label: string; from: string; to: string | null };
 
 /** Optional Home cards, in display order. */
-export const CARDS = ['trend', 'pace', 'method', 'payee'] as const;
+export const CARDS = ['trend', 'method', 'payee'] as const;
 export type CardKey = (typeof CARDS)[number];
 
 export type Layout = { totals: string[]; customWidgets: CustomWidget[]; cards: CardKey[] };
@@ -9,7 +9,7 @@ export type Layout = { totals: string[]; customWidgets: CustomWidget[]; cards: C
 export const DEFAULT_LAYOUT: Layout = {
   totals: ['week', 'month'],
   customWidgets: [],
-  cards: ['trend', 'pace', 'payee'],
+  cards: ['trend', 'payee'],
 };
 
 export const LAYOUT_KEY = 'em_dashboard_layout_v2';

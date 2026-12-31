@@ -6,7 +6,7 @@ import { money, categoryDisplayName, groupCategoryTotals } from './lib';
 import type { CategoryGroup } from './lib';
 import { Empty, Err } from './ui';
 import { accountBalances, entityTotals, rangeStats } from './stats';
-import { MonthlyTrend, SpendingPace } from './charts';
+import { MonthlyTrend } from './charts';
 import { CategoryPie } from './CategoryPie';
 import { CARDS, LAYOUT_KEY, parseLayout, type CardKey, type CustomWidget } from './dashboardLayout';
 import { TxRow } from './TxRow';
@@ -456,15 +456,8 @@ export function Dashboard() {
     ? accounts.find((a) => a.id === accountFilter)?.name
     : 'All accounts';
 
-  const chartProps = {
-    transactions,
-    ready: historyLoaded,
-    accountId: accountFilter || undefined,
-    accountLabel,
-  };
   const CARD_TITLES: Record<CardKey, string> = {
     trend: 'Monthly trend',
-    pace: 'Spending pace',
     method: 'Payment methods',
     payee: 'Top payees',
   };
@@ -595,27 +588,23 @@ export function Dashboard() {
         </section>
       ) : null}
 
-      {(cards.includes('trend') || cards.includes('pace')) && (
-        <div className="widgetpair">
-          {cards.includes('trend') && (
-            <MonthlyTrend
-              {...chartProps}
-              onRemove={() => removeCard('trend')}
-              onOpenMonth={(m) =>
-                openActivity({
-                  type: 'expense',
-                  accountId: accountFilter || undefined,
-                  from: m.from,
-                  to: m.to,
-                  label: `${m.label} · expense${accountFilter ? ` · ${accountLabel}` : ''}`,
-                })
-              }
-            />
-          )}
-          {cards.includes('pace') && (
-            <SpendingPace {...chartProps} onRemove={() => removeCard('pace')} />
-          )}
-        </div>
+      {cards.includes('trend') && (
+        <MonthlyTrend
+          transactions={transactions}
+          ready={historyLoaded}
+          accountId={accountFilter || undefined}
+          accountLabel={accountLabel}
+          onRemove={() => removeCard('trend')}
+          onOpenMonth={(m) =>
+            openActivity({
+              type: 'expense',
+              accountId: accountFilter || undefined,
+              from: m.from,
+              to: m.to,
+              label: `${m.label} · expense${accountFilter ? ` · ${accountLabel}` : ''}`,
+            })
+          }
+        />
       )}
 
       <BreakdownCard

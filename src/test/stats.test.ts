@@ -13,7 +13,6 @@ import {
   pieSlices,
   resolvePie,
   rangeStats,
-  spendingPace,
 } from '../client/stats';
 import { DEFAULT_LAYOUT, parseLayout } from '../client/dashboardLayout';
 import type { Account, CategoryTotal, TxView } from '../shared/types';
@@ -164,21 +163,6 @@ describe('totals match the server', () => {
   });
 });
 
-describe('spendingPace', () => {
-  it('ends on the month totals and compares the same day', () => {
-    const p = spendingPace(txs, undefined, NOW);
-    expect([p.current.length, p.previous.length]).toEqual([10, 28]);
-    expect(p.current[9]).toBe(rangeStats(txs, ranges[2][0], null).expense);
-    expect(p.previous[27]).toBe(rangeStats(txs, ...ranges[1]).expense);
-    expect(p.previousSoFar).toBe(p.previous[9]);
-  });
-
-  it("uses last month's final day when it was shorter", () => {
-    const p = spendingPace(txs, undefined, Date.parse('2026-03-31T06:00:00.000Z'));
-    expect(p.previousSoFar).toBe(p.previous[27]);
-  });
-});
-
 describe('axis', () => {
   it('uses round steps that cover the maximum', () => {
     expect(axisTicks(0)).toEqual([0]);
@@ -201,7 +185,7 @@ describe('parseLayout', () => {
     expect(parseLayout(null)).toEqual(DEFAULT_LAYOUT);
     expect(parseLayout('{broken')).toEqual(DEFAULT_LAYOUT);
     expect(parseLayout('null')).toEqual(DEFAULT_LAYOUT);
-    expect(parseLayout('{"totals":[],"cards":["payee","gone","trend"]}')).toEqual({
+    expect(parseLayout('{"totals":[],"cards":["payee","pace","trend"]}')).toEqual({
       totals: [],
       customWidgets: [],
       cards: ['trend', 'payee'],
