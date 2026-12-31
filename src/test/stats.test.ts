@@ -11,6 +11,7 @@ import {
   entityTotals,
   monthlyTotals,
   pieSlices,
+  trendMonths,
   resolvePie,
   rangeStats,
 } from '../client/stats';
@@ -160,6 +161,25 @@ describe('totals match the server', () => {
       const { income, expense } = await server.rangeStats(env, m.from, m.to);
       expect([m.label, m.income, m.expense]).toEqual([m.label, income, expense]);
     }
+  });
+});
+
+describe('trendMonths', () => {
+  const on = (...dates: string[]) =>
+    dates.map(
+      (d, i) => ({ account_id: i ? 'b' : 'a', occurred_at: `${d}T06:00:00.000Z` }) as TxView
+    );
+  it('reaches back to the first entry of the chosen account, at least six months', () => {
+    const list = on('2026-02-01', '2024-03-31');
+    expect(trendMonths(list, undefined, NOW)).toBe(25);
+    expect(trendMonths(list, 'a', NOW)).toBe(6);
+    expect(trendMonths([], undefined, NOW)).toBe(6);
+    expect(trendMonths(on('0202-01-01'), undefined, NOW)).toBe(240);
+  });
+  it('leaves out nothing: the months add up to all spending so far', () => {
+    const months = monthlyTotals(txs, trendMonths(txs, undefined, NOW), undefined, NOW);
+    const all = rangeStats(txs, '1970', months[months.length - 1].to).expense;
+    expect(months.reduce((s, m) => s + m.expense, 0)).toBe(all);
   });
 });
 

@@ -1,20 +1,18 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from './store';
 import { money } from './lib';
 import { Empty } from './ui';
-import { axisTicks, compactMoney, monthlyTotals, type MonthTotal } from './stats';
+import { axisTicks, compactMoney, monthlyTotals, trendMonths, type MonthTotal } from './stats';
 import type { TxView } from '../shared/types';
 
 function ChartCard({
   title,
   sub,
-  tools,
   onRemove,
   children,
 }: {
   title: string;
   sub: string;
-  tools?: ReactNode;
   onRemove: () => void;
   children: ReactNode;
 }) {
@@ -26,7 +24,6 @@ function ChartCard({
           <p>{sub}</p>
         </div>
         <div className="cardheadright">
-          {tools}
           <button className="framehead-remove" onClick={onRemove} title="Remove widget">
             ×
           </button>
@@ -94,6 +91,11 @@ function Tip({ at, title, rows }: { at: number; title: string; rows: [string, st
   );
 }
 
+/** "Jan ’26" for each January and the oldest month, otherwise just "Feb". */
+const axisLabel = (m: MonthTotal, i: number) =>
+  i === 0 || m.short === 'Jan' ? `${m.short} ’${m.label.slice(-2)}` : m.short;
+
+/** Spending in every month so far. Opens on the latest months; older ones are a scroll away. */
 export function MonthlyTrend({
   transactions,
   ready,
@@ -110,58 +112,87 @@ export function MonthlyTrend({
   onOpenMonth: (m: MonthTotal) => void;
 }) {
   const { today } = useStore();
-  const [count, setCount] = useState(6);
-  const [hover, setHover] = useState<number | null>(null);
+  /** Month under the pointer, and where it is across the visible part (%). */
+  const [hover, setHover] = useState<{ i: number; at: number } | null>(null);
   const months = useMemo(
-    () => (ready ? monthlyTotals(transactions, count, accountId) : []),
-    [ready, transactions, count, accountId, today] // eslint-disable-line react-hooks/exhaustive-deps
+    () =>
+      ready ? monthlyTotals(transactions, trendMonths(transactions, accountId), accountId) : [],
+    [ready, transactions, accountId, today] // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const ticks = axisTicks(Math.max(0, ...months.map((m) => m.expense)));
+  const any = months.some((m) => m.expense > 0);
+
+  // The scale follows the months in view, so one huge old month doesn't flatten the rest.
+  const scroller = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState({ first: 0, last: Infinity });
+  const measure = () => {
+    const el = scroller.current;
+    if (!el) return;
+    const width = el.scrollWidth / months.length;
+    const first = Math.round(el.scrollLeft / width);
+    const last = Math.max(first, Math.round((el.scrollLeft + el.clientWidth) / width) - 1);
+    setView((v) => (v.first === first && v.last === last ? v : { first, last }));
+  };
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    el.scrollLeft = el.scrollWidth;
+    measure();
+    const resized = new ResizeObserver(measure);
+    resized.observe(el);
+    return () => resized.disconnect();
+  }, [months.length, accountId, any]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const ticks = axisTicks(
+    Math.max(0, ...months.slice(view.first, view.last + 1).map((m) => m.expense))
+  );
   const top = ticks[ticks.length - 1];
-  const height = (v: number) => `${top ? (Math.max(0, v) / top) * 100 : 0}%`;
-  const hovered = hover !== null ? months[hover] : undefined;
+  const height = (v: number) => `${top ? Math.min(1, Math.max(0, v) / top) * 100 : 0}%`;
+  const hovered = hover ? months[hover.i] : undefined;
+  const point = (i: number, column: HTMLElement) => {
+    const plot = scroller.current!.getBoundingClientRect();
+    const box = column.getBoundingClientRect();
+    const at = ((box.left + box.width / 2 - plot.left) / plot.width) * 100;
+    setHover({ i, at: Math.max(0, Math.min(100, at)) });
+  };
 
   return (
-    <ChartCard
-      title="Monthly trend"
-      sub={`Expense · ${accountLabel}`}
-      onRemove={onRemove}
-      tools={
-        <div className="segmented small">
-          {[6, 12].map((n) => (
-            <button key={n} className={count === n ? 'selected' : ''} onClick={() => setCount(n)}>
-              {n} months
-            </button>
-          ))}
-        </div>
-      }
-    >
+    <ChartCard title="Monthly trend" sub={`Expense · ${accountLabel}`} onRemove={onRemove}>
       {!ready ? (
         <div className="chartwait">Loading…</div>
-      ) : !top ? (
-        <Empty text={`No expense recorded in the last ${count} months.`} />
+      ) : !any ? (
+        <Empty text="No expense recorded yet." />
       ) : (
         <>
           <div className="chart">
             <Grid ticks={ticks} />
-            <div className="chartcols" onPointerLeave={() => setHover(null)}>
-              {months.map((m, i) => (
-                <button
-                  key={m.from}
-                  aria-label={`${m.label}: expense ${money(m.expense)}. Show entries.`}
-                  onClick={() => onOpenMonth(m)}
-                  onPointerEnter={() => setHover(i)}
-                  onFocus={() => setHover(i)}
-                  onBlur={() => setHover(null)}
-                >
-                  <i className="expense" style={{ height: height(m.expense) }} />
-                  <span>{m.short}</span>
-                </button>
-              ))}
+            <div
+              className="chartscroll"
+              ref={scroller}
+              onScroll={() => {
+                setHover(null);
+                measure();
+              }}
+              onPointerLeave={() => setHover(null)}
+            >
+              <div className="chartcols">
+                {months.map((m, i) => (
+                  <button
+                    key={m.from}
+                    aria-label={`${m.label}: expense ${money(m.expense)}. Show entries.`}
+                    onClick={() => onOpenMonth(m)}
+                    onPointerEnter={(e) => point(i, e.currentTarget)}
+                    onFocus={(e) => point(i, e.currentTarget)}
+                    onBlur={() => setHover(null)}
+                  >
+                    <i className="expense" style={{ height: height(m.expense) }} />
+                    <span>{axisLabel(m, i)}</span>
+                  </button>
+                ))}
+              </div>
             </div>
             {hovered && (
               <Tip
-                at={((hover! + 0.5) / months.length) * 100}
+                at={hover!.at}
                 title={hovered.label}
                 rows={[['expense', 'expense', money(hovered.expense)]]}
               />

@@ -2268,7 +2268,7 @@ input[type='file']::file-selector-button:hover {
 .chart {
   position: relative;
   height: 180px;
-  margin: 16px 4px 26px 48px;
+  margin: 16px 4px 40px 48px; /* room for the month names and the scrollbar */
 }
 .chartgrid span {
   position: absolute;
@@ -2286,15 +2286,25 @@ input[type='file']::file-selector-button:hover {
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
-.chartcols {
+.chartscroll {
   position: absolute;
-  inset: 0;
+  left: 0;
+  right: 0;
+  top: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.chartcols {
+  height: 180px;
+  margin-bottom: 26px;
   display: flex;
 }
 .chartcols button {
   position: relative;
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 42px; /* six months on a phone */
   padding: 0;
   border: 0;
   border-radius: 6px;
@@ -2311,9 +2321,11 @@ input[type='file']::file-selector-button:hover {
 .chartcols i {
   width: 60%;
   max-width: 36px;
+  transition: height 0.2s ease;
   border-radius: 4px 4px 0 0;
 }
 .chartcols button > span {
+  white-space: nowrap;
   position: absolute;
   top: calc(100% + 6px);
   font-size: 11px;

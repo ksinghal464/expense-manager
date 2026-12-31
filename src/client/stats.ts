@@ -107,6 +107,17 @@ export type MonthTotal = {
   expense: number;
 };
 
+/** How many months the trend covers: back to the first entry, and never fewer than six. */
+export function trendMonths(txs: TxView[], accountId?: string, nowMs = Date.now()): number {
+  let first = nowMs;
+  for (const t of txs)
+    if (!accountId || t.account_id === accountId)
+      first = Math.min(first, Date.parse(t.occurred_at) || nowMs);
+  const [a, b] = [istParts(first), istParts(nowMs)];
+  // Twenty years at most, so one mistyped year can't add hundreds of empty months.
+  return Math.min(240, Math.max(6, (b.y - a.y) * 12 + b.m - a.m + 1));
+}
+
 /** Income and expense for each of the last `count` months, oldest first, ending with this one. */
 export function monthlyTotals(
   txs: TxView[],
