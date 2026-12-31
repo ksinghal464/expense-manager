@@ -10,6 +10,7 @@ import {
   categoryRoots,
   categoryChildren,
   avatarLetter,
+  parse,
 } from './lib';
 import { Empty, Err, Segmented, FieldsModal, ConfirmDialog } from './ui';
 import { ImportExport } from './ImportExport';
@@ -102,7 +103,7 @@ function DelBtn({ onDel, name, kind }: { onDel: () => Promise<void>; name: strin
       {confirming && (
         <ConfirmDialog
           title={`Delete this ${kind}?`}
-          message={`"${name}" will be hidden from pickers everywhere. Existing transactions keep their history and this can be restored later.`}
+          message={`"${name}" will be hidden from pickers everywhere. Existing transactions keep their history.`}
           onConfirm={onDel}
           close={() => setConfirming(false)}
         />
@@ -176,7 +177,7 @@ function AccountsTab() {
           onSave={async (v) => {
             await api.saveAccount(editing?.id || null, {
               name: v.name,
-              openingBalance: parseFloat(v.openingBalance) || 0,
+              openingBalance: (parse(v.openingBalance) ?? 0) / 100,
               currency: v.currency || 'INR',
             });
             refresh();

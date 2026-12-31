@@ -200,13 +200,6 @@ export function clampInt(v: unknown, min: number, max: number, dflt: number): nu
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
-/** Run prepared statements in D1-safe chunks (batch cap is 100 statements). */
-export async function runBatches(env: Env, stmts: D1PreparedStatement[]): Promise<void> {
-  for (let i = 0; i < stmts.length; i += 100) {
-    await env.DB.batch(stmts.slice(i, i + 100));
-  }
-}
-
 /**
  * Run statements as one D1 batch (one network round trip, one transaction) and
  * return every statement's result in order. Above 100 statements it falls back
@@ -220,28 +213,108 @@ export async function batchAll(env: Env, stmts: D1PreparedStatement[]): Promise<
   return out;
 }
 
+/** D1 rejects any single string over 2 MB; stay clear of it unless one row alone is bigger. */
+const JSON_CHUNK_BYTES = 1_000_000;
+
+/** Pack rows into JSON array strings small enough to bind as one D1 parameter each. */
+function jsonChunks(rows: Row[]): string[] {
+  const enc = new TextEncoder();
+  const out: string[] = [];
+  let cur: string[] = [];
+  let size = 0;
+  for (const row of rows) {
+    const s = JSON.stringify(row);
+    const n = enc.encode(s).length + 1;
+    if (cur.length && size + n > JSON_CHUNK_BYTES) {
+      out.push(`[${cur.join(',')}]`);
+      cur = [];
+      size = 0;
+    }
+    cur.push(s);
+    size += n;
+  }
+  if (cur.length) out.push(`[${cur.join(',')}]`);
+  return out;
+}
+
 /**
- * Feed the description autocomplete list: bump the usage count of an
- * existing (case-insensitive) match, or insert a new suggestion. Shared by
- * the create/update transaction endpoints (count=1 each) and the CSV
- * importer (count = occurrences within the imported batch). No-op for a
- * blank description.
+ * Insert many rows with very few statements (each binds a JSON array), so a
+ * whole import or restore fits in one all-or-nothing batch. Columns missing
+ * from a row keep the table's default. `table` and `cols` must be constants.
  */
-export async function touchDescriptionSuggestion(
+export function bulkInsertStmts(
   env: Env,
-  description: string,
-  at: string,
-  count = 1
-): Promise<void> {
-  const stmts = touchSuggestionStmts(env, description, at, count);
-  if (stmts.length) await env.DB.batch(stmts);
+  table: string,
+  cols: string[],
+  rows: Row[]
+): D1PreparedStatement[] {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const key = cols.filter((c) => row[c] !== undefined).join(',');
+    const g = groups.get(key);
+    if (g) g.push(row);
+    else groups.set(key, [row]);
+  }
+  const stmts: D1PreparedStatement[] = [];
+  for (const [key, group] of groups) {
+    if (!key) continue;
+    const present = key.split(',');
+    const values = present.map((c) => `json_extract(value,'$.${c}')`).join(',');
+    const slim = group.map((r) => Object.fromEntries(present.map((c) => [c, r[c]])));
+    for (const chunk of jsonChunks(slim))
+      stmts.push(
+        env.DB.prepare(
+          `INSERT OR REPLACE INTO ${table} (${key}) SELECT ${values} FROM json_each(?)`
+        ).bind(chunk)
+      );
+  }
+  return stmts;
+}
+
+/**
+ * Let rows arrive in any order inside one batch: foreign keys are checked when
+ * the batch commits, so a refund may be written before the expense it refunds.
+ */
+export const deferForeignKeys = (env: Env): D1PreparedStatement =>
+  env.DB.prepare('PRAGMA defer_foreign_keys = on');
+
+/** touchSuggestionStmts for many descriptions at once (description -> times used). */
+export function touchManySuggestionsStmts(
+  env: Env,
+  counts: Map<string, number>,
+  at: string
+): D1PreparedStatement[] {
+  // One entry per spelling that SQLite's lower() (ASCII only) treats as the same.
+  const byKey = new Map<string, { id: string; k: string; d: string; n: number }>();
+  for (const [d, n] of counts) {
+    const k = d.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const seen = byKey.get(k);
+    if (seen) seen.n += n;
+    else byKey.set(k, { id: id(), k, d, n });
+  }
+  return jsonChunks([...byKey.values()]).flatMap((chunk) => [
+    env.DB.prepare(
+      `UPDATE description_suggestions SET usage_count=usage_count+j.n, last_used_at=?, updated_at=?
+       FROM (SELECT json_extract(value,'$.k') AS k, json_extract(value,'$.n') AS n FROM json_each(?)) j
+       WHERE lower(description_suggestions.description)=j.k`
+    ).bind(at, at, chunk),
+    env.DB.prepare(
+      `INSERT INTO description_suggestions (id,description,usage_count,last_used_at,created_at,updated_at)
+       SELECT json_extract(value,'$.id'), json_extract(value,'$.d'), json_extract(value,'$.n'), ?, ?, ?
+       FROM json_each(?)
+       WHERE json_extract(value,'$.k') NOT IN (SELECT lower(description) FROM description_suggestions)`
+    ).bind(at, at, at, chunk),
+  ]);
 }
 
 // The first suggestion row matching a description case-insensitively.
 const SUGGESTION_MATCH =
   'id=(SELECT id FROM description_suggestions WHERE lower(description)=lower(?) LIMIT 1)';
 
-/** Statements for touchDescriptionSuggestion, to include in a caller's batch. */
+/**
+ * Statements feeding the description autocomplete list: bump the usage count of
+ * an existing (case-insensitive) match, or add a new suggestion.
+ */
 export function touchSuggestionStmts(
   env: Env,
   description: string,
@@ -263,26 +336,9 @@ export function touchSuggestionStmts(
 }
 
 /**
- * Un-feed the description autocomplete list: called whenever a transaction
- * stops using a description (edited away from it, soft/hard-deleted). Without
- * this, a description that's no longer used by any live transaction (e.g.
- * "Gold coin 3gm" after the one transaction that used it was renamed) would
- * keep showing up as a suggestion forever, since touchDescriptionSuggestion
- * only ever increments. Decrements the matching row's usage_count and
- * removes it entirely once it reaches zero. No-op for a blank description or
- * a description with no matching suggestion row.
+ * The reverse, for when a transaction stops using a description (edited away
+ * from it or deleted): lower the count, and drop the suggestion once unused.
  */
-export async function untouchDescriptionSuggestion(
-  env: Env,
-  description: string,
-  at: string,
-  count = 1
-): Promise<void> {
-  const stmts = untouchSuggestionStmts(env, description, at, count);
-  if (stmts.length) await env.DB.batch(stmts);
-}
-
-/** Statements for untouchDescriptionSuggestion, to include in a caller's batch. */
 export function untouchSuggestionStmts(
   env: Env,
   description: string,

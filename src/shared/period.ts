@@ -69,6 +69,12 @@ export function parseDDMMYYYY(dateStr: string): string | null {
   return istDateTimeToUTC(`${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`);
 }
 
+/** A date in an import file: "dd-MM-yyyy" (legacy app) or "yyyy-MM-dd" (this app's own export). */
+export function parseImportDate(dateStr: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateStr).trim());
+  return parseDDMMYYYY(m ? `${m[3]}-${m[2]}-${m[1]}` : dateStr);
+}
+
 /** Format a UTC ISO instant as an IST wall-clock "yyyy-MM-dd". */
 export function toISTDate(iso: string): string {
   const t = new Date(iso);

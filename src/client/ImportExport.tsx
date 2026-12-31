@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, ImportSummary, type DriveStatus } from './api';
+import { api, ImportSummary, type DriveStatus, type Restored } from './api';
 import { useStore } from './store';
 import { Err } from './ui';
 import { fmtDateTime } from './lib';
@@ -16,6 +16,9 @@ function download(name: string, text: string, type: string) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+const restoredText = (r: Restored) =>
+  `Restored ${r.restored} records${r.repaired ? `, ${r.repaired} repaired (links to deleted items)` : ''}`;
 
 export function ImportExport({ onDone }: { onDone?: () => void }) {
   const { refresh, toast } = useStore();
@@ -105,6 +108,15 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
     }, 500);
   };
 
+  const save = async (action: () => Promise<void>) => {
+    setErr('');
+    try {
+      await action();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Download failed');
+    }
+  };
+
   const doImport = async (text: string) => {
     setBusy('Importing…');
     setErr('');
@@ -123,6 +135,11 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
 
   const onCsvFile = (f: File | null) => {
     if (!f) return;
+    if (
+      mode === 'replace' &&
+      !window.confirm(`Replace all current data with "${f.name}"? This cannot be undone.`)
+    )
+      return;
     const r = new FileReader();
     r.onload = () => {
       const text = String(r.result || '');
@@ -133,6 +150,7 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
 
   const onBackupFile = async (f: File | null) => {
     if (!f) return;
+    if (!window.confirm(`Restore "${f.name}"? This replaces all current data.`)) return;
     setBusy('Restoring…');
     setErr('');
     try {
@@ -141,7 +159,7 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
       const res = await api.restoreBackup(backup);
       await refresh();
       setSummary(null);
-      toast(`Restored ${res.restored} records`);
+      toast(restoredText(res));
       onDone?.();
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Restore failed');
@@ -172,7 +190,7 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
     try {
       const res = await api.driveRestore();
       await refresh();
-      toast(`Restored ${res.restored} records from Drive`);
+      toast(`${restoredText(res)} from Drive`);
       onDone?.();
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Drive restore failed');
@@ -218,19 +236,23 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
         <div className="iorow">
           <button
             className="outline"
-            onClick={async () =>
-              download(`expenses-${fileStamp()}.csv`, await api.exportCsv(), 'text/csv')
+            onClick={() =>
+              save(async () =>
+                download(`expenses-${fileStamp()}.csv`, await api.exportCsv(), 'text/csv')
+              )
             }
           >
             Download CSV
           </button>
           <button
             className="outline"
-            onClick={async () =>
-              download(
-                `expense-manager-backup-${fileStamp()}.json`,
-                JSON.stringify(await api.exportJson(), null, 2),
-                'application/json'
+            onClick={() =>
+              save(async () =>
+                download(
+                  `expense-manager-backup-${fileStamp()}.json`,
+                  JSON.stringify(await api.exportJson(), null, 2),
+                  'application/json'
+                )
               )
             }
           >
@@ -241,7 +263,10 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
 
       <section className="io">
         <h3>Import</h3>
-        <div className="iohint">Legacy CSV or the CSV this app exports.</div>
+        <div className="iohint">
+          Legacy CSV or the CSV this app exports. A CSV doesn't keep transfer, refund or split
+          links; use the full backup to move everything.
+        </div>
         <div className="segmented">
           <button className={mode === 'append' ? 'selected' : ''} onClick={() => setMode('append')}>
             Append
@@ -257,7 +282,12 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
           <input
             type="file"
             accept=".csv,text/csv"
-            onChange={(e) => onCsvFile(e.target.files?.[0] || null)}
+            disabled={!!busy}
+            onChange={(e) => {
+              const f = e.target.files?.[0] || null;
+              e.target.value = ''; // so the same file can be picked again
+              onCsvFile(f);
+            }}
           />
         </div>
         {mode === 'replace' && (
@@ -272,7 +302,12 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
           <input
             type="file"
             accept="application/json,.json"
-            onChange={(e) => onBackupFile(e.target.files?.[0] || null)}
+            disabled={!!busy}
+            onChange={(e) => {
+              const f = e.target.files?.[0] || null;
+              e.target.value = '';
+              void onBackupFile(f);
+            }}
           />
         </div>
       </section>

@@ -193,6 +193,27 @@ describe('Drive callback', () => {
   });
 });
 
+describe('Drive restore', () => {
+  it('finds the newest backup after a reconnect, when its id is no longer saved', async () => {
+    await callback((await connect()).searchParams.get('state'));
+    const backup = await (await call('/api/export/json')).json();
+    const google = globalThis.fetch;
+    const seen: URL[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.hostname !== 'www.googleapis.com') return google(input, init);
+      seen.push(url);
+      return Response.json(
+        url.pathname.endsWith('/files') ? { files: [{ id: 'newest' }] } : backup
+      );
+    });
+    const r = await call('/api/drive/restore', 'POST');
+    expect(r.status).toBe(200);
+    expect(seen[0].searchParams.get('orderBy')).toBe('createdTime desc');
+    expect(seen[1].pathname).toBe('/drive/v3/files/newest');
+  });
+});
+
 describe('Drive disconnects', () => {
   beforeEach(async () => {
     await callback((await connect()).searchParams.get('state'));

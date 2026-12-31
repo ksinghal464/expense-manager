@@ -155,7 +155,7 @@ export function parseImportCsv(text: string): ParsedImport {
 /** Determine type/magnitude/refund-ness for each raw row (pure, no DB). */
 export function normalizeRows(raws: RawImportRow[]): NormImportRow[] {
   return raws.map((raw) => {
-    const amt = parseFloat(raw.amount);
+    const amt = parseFloat(raw.amount.replace(/[,\s\u20b9]/g, ''));
     const isIncomeCat = raw.category.trim().toLowerCase() === 'income';
     let type: 'expense' | 'income';
     let is_refund = false;

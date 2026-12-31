@@ -105,6 +105,43 @@ export async function requireAuth(request: Request, url: URL, env: Env): Promise
   }
 }
 
+const MAX_LOGIN_TRIES = 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_KEY = 'login_attempts:';
+
+/** The caller's network: the IPv4 address, or the /64 an IPv6 user controls. */
+export function clientNetwork(request: Request): string {
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  if (!ip.includes(':')) return ip;
+  const [head, tail] = ip.split('::');
+  const groups = head.split(':').filter(Boolean);
+  if (tail !== undefined) while (groups.length < 4) groups.push('0');
+  return groups.slice(0, 4).join(':');
+}
+
+/**
+ * Count this attempt and refuse once a network has made too many in the window.
+ * Counting comes before the password check, so parallel guesses can't slip by.
+ * Kept in `settings`, which backups don't include.
+ */
+async function countLoginAttempt(env: Env, key: string): Promise<void> {
+  const nowMs = Date.now();
+  const at = new Date(nowMs).toISOString();
+  const cutoff = new Date(nowMs - LOGIN_WINDOW_MS).toISOString();
+  // updated_at holds the start of the window.
+  const row = await env.DB.prepare(
+    `INSERT INTO settings (key,value,updated_at) VALUES (?1,'1',?2)
+     ON CONFLICT(key) DO UPDATE SET
+       value=CASE WHEN updated_at<?3 THEN '1' ELSE CAST(CAST(value AS INTEGER)+1 AS TEXT) END,
+       updated_at=CASE WHEN updated_at<?3 THEN ?2 ELSE updated_at END
+     RETURNING value`
+  )
+    .bind(key, at, cutoff)
+    .first<{ value: string }>();
+  if (Number(row?.value) > MAX_LOGIN_TRIES)
+    throw new HttpError(429, 'Too many wrong passwords. Try again in 15 minutes.');
+}
+
 /** POST /api/login handler: checks the password, issues the session cookie. */
 export async function handleLogin(request: Request, env: Env): Promise<Response> {
   if (!env.APP_PASSWORD) {
@@ -117,9 +154,17 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
   } catch {
     throw new HttpError(400, 'Body must be JSON with a "password" field.');
   }
+  const attemptKey = LOGIN_KEY + clientNetwork(request);
+  await countLoginAttempt(env, attemptKey);
   if (!password || !safeEqual(password, env.APP_PASSWORD)) {
     throw new HttpError(401, 'Incorrect password.');
   }
+  // Signed in: forget this network's count, and any that have run out.
+  await env.DB.prepare(
+    `DELETE FROM settings WHERE key=? OR (substr(key,1,${LOGIN_KEY.length})='${LOGIN_KEY}' AND updated_at<?)`
+  )
+    .bind(attemptKey, new Date(Date.now() - LOGIN_WINDOW_MS).toISOString())
+    .run();
   const token = await createSessionToken(env);
   const maxAge = Math.floor(SESSION_MS / 1000);
   return new Response(JSON.stringify({ ok: true }), {

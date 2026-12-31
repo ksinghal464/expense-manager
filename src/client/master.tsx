@@ -1,7 +1,7 @@
 import { FieldsModal } from './ui';
 import { useStore, type Modal } from './store';
 import { api } from './api';
-import { toInput } from './lib';
+import { parse, toInput } from './lib';
 import type { CategoryKind } from '../shared/types';
 
 export function MasterModal({ modal, close }: { modal: NonNullable<Modal>; close: () => void }) {
@@ -35,7 +35,7 @@ export function MasterModal({ modal, close }: { modal: NonNullable<Modal>; close
         onSave={async (v) => {
           await api.saveAccount(item?.id || null, {
             name: v.name,
-            openingBalance: parseFloat(v.openingBalance) || 0,
+            openingBalance: (parse(v.openingBalance) ?? 0) / 100,
             currency: v.currency || 'INR',
           });
           await refresh();

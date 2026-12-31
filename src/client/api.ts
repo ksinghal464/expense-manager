@@ -51,6 +51,8 @@ export type SearchOptions = {
   payees: { id: string; name: string }[];
   tags: { id: string; name: string }[];
 };
+/** `repaired`: rows fixed up because the backup (from an older version) was missing what they point at. */
+export type Restored = { restored: number; repaired: number };
 export type Generated = { created: number; skipped: number; deactivated: number };
 export type DriveStatus = {
   configured: boolean;
@@ -211,12 +213,12 @@ export const api = {
     });
   },
   exportJson: () => req<unknown>('/api/export/json'),
-  restoreBackup: (backup: unknown) => post<{ restored: number }>('/api/import/backup', backup),
+  restoreBackup: (backup: unknown) => post<Restored>('/api/import/backup', backup),
   driveStatus: () => req<DriveStatus>('/api/drive/status'),
   driveConnect: () => post<{ url: string }>('/api/drive/connect', {}),
   driveBackup: () =>
     post<{ ok: boolean; fileId: string; backedUpAt: string }>('/api/drive/backup', {}),
-  driveRestore: () => post<{ restored: number }>('/api/drive/restore', {}),
+  driveRestore: () => post<Restored>('/api/drive/restore', {}),
   driveDisconnect: () => post<{ ok: boolean }>('/api/drive/disconnect', {}),
   driveSetAutoBackup: (enabled: boolean) =>
     post<{ ok: boolean }>('/api/drive/auto-backup', { enabled }),

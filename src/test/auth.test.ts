@@ -1,13 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { requireAuth, handleLogin, handleLogout } from '../worker/auth';
+import { requireAuth, handleLogin, handleLogout, clientNetwork } from '../worker/auth';
 import { HttpError, type Env } from '../worker/http';
+import { sqliteEnv } from './sqliteEnv';
 
 function makeEnv(overrides: Partial<Env> = {}): Env {
-  return {
-    DB: {} as unknown as Env['DB'],
-    ASSETS: {} as unknown as Env['ASSETS'],
-    ...overrides,
-  };
+  return sqliteEnv(overrides).env;
 }
 
 function req(headers: Record<string, string> = {}): { request: Request; url: URL } {
@@ -106,5 +103,42 @@ describe('requireAuth', () => {
     const url = new URL('https://expense-manager.example.com/api/health');
     const request = new Request(url);
     await expect(requireAuth(request, url, env)).resolves.not.toThrow();
+  });
+});
+
+describe('login attempts', () => {
+  const login = (env: Env, password: string, ip: string) =>
+    handleLogin(
+      new Request('https://x.test/api/login', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': ip },
+        body: JSON.stringify({ password }),
+      }),
+      env
+    ).then(
+      (r) => r.status,
+      (e: HttpError) => e.status
+    );
+
+  it('blocks a network after 10 wrong passwords, and only that network', async () => {
+    const { db, env } = sqliteEnv({ APP_PASSWORD: 'pw' });
+    for (let i = 0; i < 10; i++) expect(await login(env, 'no', '1.2.3.4')).toBe(401);
+    expect(await login(env, 'pw', '1.2.3.4')).toBe(429);
+    expect(await login(env, 'pw', '5.6.7.8')).toBe(200);
+    // The window passes.
+    db.prepare("UPDATE settings SET updated_at='2020-01-01T00:00:00.000Z'").run();
+    expect(await login(env, 'no', '1.2.3.4')).toBe(401);
+    expect(await login(env, 'pw', '1.2.3.4')).toBe(200);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'login%'").get()).toEqual({
+      n: 0,
+    });
+  });
+
+  it('treats one IPv6 /64 as one network', () => {
+    const net = (ip: string) =>
+      clientNetwork(new Request('https://x.test', { headers: { 'cf-connecting-ip': ip } }));
+    expect(net('2001:db8:1:2:3:4:5:6')).toBe(net('2001:db8:1:2::9'));
+    expect(net('2001:db8::1')).toBe('2001:db8:0:0');
+    expect(net('10.0.0.1')).toBe('10.0.0.1');
   });
 });

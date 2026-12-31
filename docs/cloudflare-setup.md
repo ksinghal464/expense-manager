@@ -34,7 +34,10 @@ credit-card requirement of any kind.
 /api/drive/connect` requires the session), the callback only accepts the
    single-use `state` that request issued, and it only accepts the Google
    account set in `DRIVE_ALLOWED_EMAIL`.
-4. If `APP_PASSWORD` is ever unset, the Worker fails closed (503) rather than
+4. Ten wrong passwords from one network within 15 minutes block that network
+   for the rest of those 15 minutes. The counts live in the `settings` table
+   and are cleared by a successful login.
+5. If `APP_PASSWORD` is ever unset, the Worker fails closed (503) rather than
    silently allowing every request through.
 
 ## Google Drive OAuth secrets

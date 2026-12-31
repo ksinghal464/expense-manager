@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api';
 import { useStore } from './store';
-import { money, fmtDateTime, toInput, dtLocalNow, toIso, avatarLetter } from './lib';
+import {
+  money,
+  fmtDateTime,
+  toInput,
+  dtLocalNow,
+  toIso,
+  toLocalInput,
+  avatarLetter,
+  parse,
+} from './lib';
 import { Empty, Err, Field, SaveButton, Segmented, ConfirmDialog, CategoryPicker } from './ui';
 import { DateTimeField } from './ClockPicker';
 import type {
@@ -47,6 +56,16 @@ export function Recurring() {
     toast(msg);
     await load();
     await refresh();
+  };
+
+  const run = async (action: () => Promise<unknown>, msg: string) => {
+    setErr('');
+    try {
+      await action();
+      await after(msg);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Something went wrong');
+    }
   };
 
   return (
@@ -99,35 +118,23 @@ export function Recurring() {
                 <button
                   className="chip"
                   title="Generate next now"
-                  onClick={async () => {
-                    setErr('');
-                    try {
-                      await api.generateRecurring(r.id);
-                      await after('Generated');
-                    } catch (e) {
-                      setErr(e instanceof Error ? e.message : '');
-                    }
-                  }}
+                  onClick={() => run(() => api.generateRecurring(r.id), 'Generated')}
                 >
                   ▶
                 </button>
                 <button
                   className="chip"
                   title="Skip to next due"
-                  onClick={async () => {
-                    await api.skipRecurring(r.id);
-                    await after('Skipped');
-                  }}
+                  onClick={() => run(() => api.skipRecurring(r.id), 'Skipped')}
                 >
                   ⏭
                 </button>
                 <button
                   className="chip"
                   title={r.is_active ? 'Pause' : 'Resume'}
-                  onClick={async () => {
-                    await api.toggleRecurring(r.id);
-                    await after(r.is_active ? 'Paused' : 'Resumed');
-                  }}
+                  onClick={() =>
+                    run(() => api.toggleRecurring(r.id), r.is_active ? 'Paused' : 'Resumed')
+                  }
                 >
                   {r.is_active ? '⏸' : '▶'}
                 </button>
@@ -209,7 +216,7 @@ function RuleForm({
   const [noOfPayments, setNoOfPayments] = useState(
     rule?.no_of_payments ? String(rule.no_of_payments) : ''
   );
-  const [nextDueAt, setNextDueAt] = useState(rule ? toInputLocal(rule.next_due_at) : dtLocalNow());
+  const [nextDueAt, setNextDueAt] = useState(rule ? toLocalInput(rule.next_due_at) : dtLocalNow());
   const [description, setDescription] = useState(rule?.description || '');
   const [descOpen, setDescOpen] = useState(false);
   const [note, setNote] = useState(rule?.note || '');
@@ -234,6 +241,8 @@ function RuleForm({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const minor = parse(amount);
+    if (!minor || minor <= 0) return setErr('Enter a valid amount.');
     setSaving(true);
     setErr('');
     try {
@@ -244,11 +253,15 @@ function RuleForm({
         methodId: methodId || null,
         categoryId: categoryId || null,
         payee,
-        amount: parseFloat(amount) || 0,
+        amount: minor / 100,
         frequency,
         interval: parseInt(interval) || 1,
         noOfPayments: noOfPayments ? parseInt(noOfPayments) : null,
-        nextDueAt: toIso(nextDueAt),
+        // Unless changed, keep the exact stored date (the input drops seconds).
+        nextDueAt:
+          rule && nextDueAt === toLocalInput(rule.next_due_at)
+            ? rule.next_due_at
+            : toIso(nextDueAt),
         description,
         note,
       };
@@ -353,7 +366,11 @@ function RuleForm({
                 onChange={(e) => setNoOfPayments(e.target.value)}
               />
             </Field>
-            <DateTimeField label="First due" value={nextDueAt} onChange={setNextDueAt} />
+            <DateTimeField
+              label={rule ? 'Next due' : 'First due'}
+              value={nextDueAt}
+              onChange={setNextDueAt}
+            />
             <Field label="Payee / payer">
               <input
                 value={payee}
@@ -411,11 +428,4 @@ function RuleForm({
       </div>
     </div>
   );
-}
-
-function toInputLocal(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return dtLocalNow();
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }

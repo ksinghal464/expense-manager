@@ -460,11 +460,28 @@ export async function driveBackup(
   return { ok: true, fileId, backedUpAt };
 }
 
+/** The newest backup file this app has put on the connected Drive, if any. */
+async function newestBackup(token: string): Promise<string | null> {
+  const params = new URLSearchParams({
+    q: `name contains 'expense-manager-backup' and trashed=false and mimeType='application/json'`,
+    orderBy: 'createdTime desc',
+    pageSize: '1',
+    fields: 'files(id)',
+  });
+  const r = await fetch(`${DRIVE_API}?${params}`, {
+    headers: { authorization: 'Bearer ' + token },
+  });
+  if (!r.ok) throw await driveError(r, 'backup lookup');
+  const { files = [] } = (await r.json()) as { files?: { id: string }[] };
+  return files[0]?.id ?? null;
+}
+
 /** Download the full backup JSON currently stored on Drive. */
 export async function driveRestore(env: Env): Promise<unknown> {
-  const fileId = await getSetting(env, 'drive_backup_file_id');
-  if (!fileId) throw new HttpError(404, 'No Drive backup found yet. Run \"Backup now\" first.');
   const token = await getAccessToken(env);
+  // The saved id is gone after a reconnect or on a fresh database; the files are not.
+  const fileId = (await getSetting(env, 'drive_backup_file_id')) || (await newestBackup(token));
+  if (!fileId) throw new HttpError(404, 'No Drive backup found yet. Run "Backup now" first.');
   const r = await fetch(`${DRIVE_API}/${fileId}?alt=media`, {
     headers: { authorization: 'Bearer ' + token },
   });

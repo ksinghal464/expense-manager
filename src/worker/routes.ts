@@ -5,6 +5,7 @@ import {
   audit,
   auditStmt,
   batchAll,
+  bulkInsertStmts,
   touchSuggestionStmts,
   untouchSuggestionStmts,
   exists,
@@ -12,15 +13,11 @@ import {
   toIso,
   toMinorStrict,
   clampInt,
-  runBatches,
   INSERT_TX,
-  INSERT_TX_RECURRING_IDEMPOTENT,
   checkTxReferences,
-  touchDescriptionSuggestion,
-  untouchDescriptionSuggestion,
 } from './db';
 import { buildDashboard, rangeStats, categoryBreakdown, entityBreakdown } from './aggregate';
-import { runRecurring, advanceDue } from './recurring';
+import { runRecurring, advanceDue, occurrenceStmts } from './recurring';
 import { importCsv, exportCsv, exportJson, restoreBackup } from './io';
 import {
   driveAuthUrl,
@@ -298,6 +295,7 @@ async function lookupTx(
     env.DB.prepare('SELECT * FROM transactions WHERE id=? AND deleted_at IS NULL').bind(q.txId),
     env.DB.prepare(
       `SELECT
+         EXISTS(SELECT 1 FROM transactions WHERE refunds_transaction_id=? AND deleted_at IS NULL) AS has_refunds,
          EXISTS(SELECT 1 FROM accounts WHERE id=r.acc AND deleted_at IS NULL) AS account_ok,
          EXISTS(SELECT 1 FROM categories WHERE id=r.cat AND deleted_at IS NULL) AS category_ok,
          (SELECT kind FROM categories WHERE id=r.cat AND deleted_at IS NULL) AS category_kind,
@@ -306,7 +304,7 @@ async function lookupTx(
        FROM (SELECT COALESCE(?, b.account_id) AS acc, COALESCE(?, b.payment_method_id) AS pm,
                     COALESCE(?, b.category_id) AS cat
              FROM (SELECT 1) one LEFT JOIN transactions b ON b.id=? AND b.deleted_at IS NULL) r`
-    ).bind(q.accountId ?? null, q.methodId ?? null, q.categoryId ?? null, q.txId),
+    ).bind(q.txId, q.accountId ?? null, q.methodId ?? null, q.categoryId ?? null, q.txId),
     // Refund target: the given id, or (when not given) the stored row's link.
     env.DB.prepare(
       `SELECT transaction_type, transfer_id FROM transactions WHERE deleted_at IS NULL
@@ -638,6 +636,8 @@ async function updateTransaction(env: Env, request: Request, txId: string): Prom
   if (!methodId) throw new HttpError(400, 'methodId is required');
   if (!categoryId) throw new HttpError(400, 'categoryId is required');
   checkRefs(lk.refs, accountId, type);
+  if (type === 'income' && lk.refs.has_refunds)
+    throw new HttpError(400, 'This expense has refunds, so it cannot become income');
 
   let payeeId =
     b['payeeId'] === null
@@ -833,86 +833,94 @@ async function softDeleteTransaction(env: Env, txId: string): Promise<Response> 
   });
 }
 
-async function deleteTransaction(
-  env: Env,
-  txId: string,
-  hard: boolean,
-  cascaded = false
-): Promise<Response> {
-  if (!hard) return softDeleteTransaction(env, txId);
-  const before = await env.DB.prepare('SELECT * FROM transactions WHERE id=?')
-    .bind(txId)
-    .first<Row>();
-  if (!before) throw new HttpError(404, 'Transaction not found');
-  const at = now();
-  // hard delete + dependents; unlink any refunds pointing here
-  await env.DB.prepare(
-    'UPDATE transactions SET refunds_transaction_id=NULL WHERE refunds_transaction_id=?'
-  )
-    .bind(txId)
-    .run();
-  await env.DB.prepare('DELETE FROM transaction_tags WHERE transaction_id=?').bind(txId).run();
-  await env.DB.prepare('DELETE FROM transaction_splits WHERE transaction_id=?').bind(txId).run();
-  await env.DB.prepare('DELETE FROM notes WHERE transaction_id=?').bind(txId).run();
-  await env.DB.prepare('DELETE FROM attachments WHERE transaction_id=?').bind(txId).run();
-  await env.DB.prepare('DELETE FROM transactions WHERE id=?').bind(txId).run();
-  await untouchDescriptionSuggestion(env, before.description, at);
-  await audit(env, 'transaction', txId, 'delete', before, null, { hard: true });
-  if (!cascaded && before.transfer_id) {
-    const sibling = await env.DB.prepare(
-      'SELECT id FROM transactions WHERE transfer_id=? AND id<>?'
+/**
+ * Statements that permanently delete the given rows and everything hanging off
+ * them, for one batch. Transfer legs must be passed together.
+ */
+function purgeStmts(env: Env, rows: Row[], at: string): D1PreparedStatement[] {
+  const ids = JSON.stringify(rows.map((r) => r.id));
+  const transfers = JSON.stringify([...new Set(rows.map((r) => r.transfer_id).filter(Boolean))]);
+  const run = (sql: string, list = ids) =>
+    env.DB.prepare(`${sql} IN (SELECT value FROM json_each(?))`).bind(list);
+  return [
+    run('UPDATE transactions SET refunds_transaction_id=NULL WHERE refunds_transaction_id'),
+    run('DELETE FROM transaction_tags WHERE transaction_id'),
+    run('DELETE FROM transaction_splits WHERE transaction_id'),
+    run('DELETE FROM notes WHERE transaction_id'),
+    run('DELETE FROM attachments WHERE transaction_id'),
+    run('DELETE FROM transactions WHERE id'),
+    run('DELETE FROM transfers WHERE id', transfers),
+    // Moving an entry to Trash already took its description off the suggestions.
+    ...rows
+      .filter((r) => !r.deleted_at)
+      .flatMap((r) => untouchSuggestionStmts(env, r.description, at)),
+    ...bulkInsertStmts(
+      env,
+      'audit_log',
+      ['id', 'occurred_at', 'entity_type', 'entity_id', 'action', 'before_json', 'metadata_json'],
+      rows.map((r) => ({
+        id: id(),
+        occurred_at: at,
+        entity_type: 'transaction',
+        entity_id: r.id,
+        action: 'delete',
+        before_json: JSON.stringify(r),
+        metadata_json: '{"hard":true}',
+      }))
+    ),
+  ];
+}
+
+/** Delete forever; a transfer leg takes its other leg and the transfer with it. */
+async function purgeTransaction(env: Env, txId: string): Promise<Response> {
+  const rows = (
+    await env.DB.prepare(
+      `SELECT * FROM transactions WHERE id=?1 OR (transfer_id IS NOT NULL
+         AND transfer_id=(SELECT transfer_id FROM transactions WHERE id=?1))`
     )
-      .bind(before.transfer_id, txId)
-      .first<Row>();
-    if (sibling) await deleteTransaction(env, sibling.id, true, true);
-    await env.DB.prepare('DELETE FROM transfers WHERE id=?').bind(before.transfer_id).run();
-  }
+      .bind(txId)
+      .all<Row>()
+  ).results;
+  if (!rows.length) throw new HttpError(404, 'Transaction not found');
+  await env.DB.batch(purgeStmts(env, rows, now()));
   return json({ ok: true });
 }
 
-async function restoreTransaction(env: Env, txId: string, cascaded = false): Promise<Response> {
-  const before = await env.DB.prepare(
-    'SELECT * FROM transactions WHERE id=? AND deleted_at IS NOT NULL'
-  )
-    .bind(txId)
-    .first<Row>();
-  if (!before) throw new HttpError(404, 'No trashed transaction found');
-  const at = now();
-  await env.DB.prepare('UPDATE transactions SET deleted_at=NULL, updated_at=? WHERE id=?')
-    .bind(at, txId)
-    .run();
-  await touchDescriptionSuggestion(env, before.description, at);
-  await audit(env, 'transaction', txId, 'restore', before, { ...before, deleted_at: null });
-  if (!cascaded && before.transfer_id) {
-    const sibling = await env.DB.prepare(
-      'SELECT id FROM transactions WHERE transfer_id=? AND id<>? AND deleted_at IS NOT NULL'
+/** Undo softDeleteTransaction, for both legs of a transfer. */
+async function restoreTransaction(env: Env, txId: string): Promise<Response> {
+  const rows = (
+    await env.DB.prepare(
+      `SELECT * FROM transactions WHERE deleted_at IS NOT NULL AND (id=?1 OR (transfer_id IS NOT NULL
+         AND transfer_id=(SELECT transfer_id FROM transactions WHERE id=?1 AND deleted_at IS NOT NULL)))`
     )
-      .bind(before.transfer_id, txId)
-      .first<Row>();
-    if (sibling) await restoreTransaction(env, sibling.id, true);
-    await env.DB.prepare('UPDATE transfers SET deleted_at=NULL, updated_at=? WHERE id=?')
-      .bind(at, before.transfer_id)
-      .run();
-  }
+      .bind(txId)
+      .all<Row>()
+  ).results;
+  if (!rows.length) throw new HttpError(404, 'No trashed transaction found');
+  const at = now();
+  await env.DB.batch([
+    ...rows.flatMap((r) => [
+      env.DB.prepare('UPDATE transactions SET deleted_at=NULL, updated_at=? WHERE id=?').bind(
+        at,
+        r.id
+      ),
+      ...touchSuggestionStmts(env, r.description, at),
+      auditStmt(env, 'transaction', r.id, 'restore', r, { ...r, deleted_at: null }),
+    ]),
+    env.DB.prepare('UPDATE transfers SET deleted_at=NULL, updated_at=? WHERE id=?').bind(
+      at,
+      rows[0].transfer_id
+    ),
+  ]);
   return json({ ok: true });
 }
 
 async function purgeAllTrash(env: Env): Promise<{ purged: number }> {
-  const trashed = await env.DB.prepare(
-    'SELECT id FROM transactions WHERE deleted_at IS NOT NULL'
-  ).all<Row>();
-  let purged = 0;
-  for (const t of trashed.results) {
-    // A prior iteration may have already purged this row via its sibling
-    // transfer leg's cascade — skip it instead of erroring.
-    const still = await env.DB.prepare('SELECT 1 AS ok FROM transactions WHERE id=?')
-      .bind(t.id)
-      .first<Row>();
-    if (!still) continue;
-    await deleteTransaction(env, t.id, true);
-    purged++;
-  }
-  return { purged };
+  const trashed = (
+    await env.DB.prepare('SELECT * FROM transactions WHERE deleted_at IS NOT NULL').all<Row>()
+  ).results;
+  if (trashed.length) await env.DB.batch(purgeStmts(env, trashed, now()));
+  return { purged: trashed.length };
 }
 
 // ---------------- transfers ----------------
@@ -1378,6 +1386,7 @@ async function createTag(env: Env, request: Request): Promise<Response> {
   const b = await readJson(request);
   const name = str(b, 'name');
   if (!name) throw new HttpError(400, 'Tag name is required');
+  await checkTagName(env, name);
   const at = now();
   const t = { id: id(), name, created_at: at, updated_at: at, deleted_at: null };
   await env.DB.prepare('INSERT INTO tags (id,name,created_at,updated_at) VALUES (?,?,?,?)')
@@ -1394,6 +1403,7 @@ async function updateTag(env: Env, request: Request, idVal: string): Promise<Res
   const at = now();
   const name = b['name'] !== undefined ? String(b['name']).trim() : before.name;
   if (!name) throw new HttpError(400, 'Tag name is required');
+  await checkTagName(env, name, idVal);
   const updated = { ...before, name, updated_at: at };
   await env.DB.prepare('UPDATE tags SET name=?,updated_at=? WHERE id=?')
     .bind(name, at, idVal)
@@ -1414,8 +1424,28 @@ async function softDelete(
   await env.DB.prepare(`UPDATE ${table} SET deleted_at=?, updated_at=? WHERE id=?`)
     .bind(at, at, idVal)
     .run();
-  await audit(env, entityType, idVal, 'delete', before, { ...before, deleted_at: at });
+  const logged = auditable(before);
+  await audit(env, entityType, idVal, 'delete', logged, { ...logged, deleted_at: at });
   return json({ ok: true });
+}
+
+/**
+ * A row as the audit log should keep it: without an attachment's file contents.
+ * Two copies of a large file would exceed D1's 2 MB row limit and fail the delete.
+ */
+function auditable(row: Row): Row {
+  const { external_file_id: _file, ...rest } = row;
+  return rest;
+}
+
+/** Tag names are unique in the database; answer with a readable error instead of a failed insert. */
+async function checkTagName(env: Env, name: string, except = ''): Promise<void> {
+  const taken = await env.DB.prepare(
+    'SELECT 1 AS ok FROM tags WHERE lower(name)=lower(?) AND id<>? AND deleted_at IS NULL'
+  )
+    .bind(name, except)
+    .first<Row>();
+  if (taken) throw new HttpError(400, `The tag "${name}" already exists`);
 }
 
 // ---------------- attachments ----------------
@@ -1484,7 +1514,7 @@ async function createAttachment(env: Env, request: Request): Promise<Response> {
       at
     )
     .run();
-  await audit(env, 'attachment', a.id, 'create', null, a);
+  await audit(env, 'attachment', a.id, 'create', null, auditable(a));
   return json(mapAttachment(a), { status: 201 });
 }
 
@@ -1547,9 +1577,11 @@ async function ruleFromBody(
         : (defaults.payee_id ?? null);
   if (b['payee'] !== undefined) payeeId = await upsertPayee(env, str(b, 'payee'), at);
   const noOfPayments =
-    b['noOfPayments'] === null || b['noOfPayments'] === undefined
+    b['noOfPayments'] === undefined
       ? (defaults.no_of_payments ?? null)
-      : clampInt(b['noOfPayments'], 1, 100000, 1);
+      : b['noOfPayments'] === null
+        ? null
+        : clampInt(b['noOfPayments'], 1, 100000, 1);
   const nextDueAt =
     b['nextDueAt'] !== undefined ? toIso(b['nextDueAt']) : defaults.next_due_at || at;
   return {
@@ -1611,10 +1643,12 @@ async function updateRecurring(env: Env, request: Request, idVal: string): Promi
   const b = await readJson(request);
   const at = now();
   const f = await ruleFromBody(env, b, at, before);
-  const updated = { ...before, ...f, updated_at: at };
+  const updated: Row = { ...before, ...f, updated_at: at };
+  // A newly chosen date also sets the day of the month from now on (see advanceDue).
+  if (f.next_due_at !== before.next_due_at) updated.last_generated_at = null;
   await env.DB.prepare(
     `UPDATE recurring_rules SET name=?,transaction_type=?,account_id=?,payment_method_id=?,category_id=?,payee_id=?,
-     amount_minor=?,description=?,note=?,frequency=?,interval_value=?,no_of_payments=?,next_due_at=?,updated_at=? WHERE id=?`
+     amount_minor=?,description=?,note=?,frequency=?,interval_value=?,no_of_payments=?,next_due_at=?,last_generated_at=?,updated_at=? WHERE id=?`
   )
     .bind(
       f.name,
@@ -1630,6 +1664,7 @@ async function updateRecurring(env: Env, request: Request, idVal: string): Promi
       f.interval_value,
       f.no_of_payments,
       f.next_due_at,
+      updated.last_generated_at,
       at,
       idVal
     )
@@ -1656,47 +1691,28 @@ async function generateOne(env: Env, idVal: string): Promise<Response> {
     )?.n ?? 0;
   if (rule.no_of_payments && count + 1 > rule.no_of_payments)
     throw new HttpError(400, 'Recurring rule has reached its payment limit');
-  const txId = id();
-  const insertResult = await env.DB.prepare(INSERT_TX_RECURRING_IDEMPOTENT)
-    .bind(
-      txId,
-      rule.account_id,
-      rule.payment_method_id,
-      rule.category_id,
-      rule.payee_id,
-      rule.transaction_type,
-      rule.amount_minor,
-      rule.next_due_at,
-      rule.description || rule.name,
-      rule.note || '',
-      'cleared',
-      null,
-      null,
-      rule.id,
-      0,
-      at,
-      at
-    )
-    .run();
-  if (!insertResult.meta.changes)
+  const { txId, insert, audit: auditCreated } = occurrenceStmts(env, rule, rule.next_due_at, at);
+  const next = advanceDue(
+    rule.next_due_at,
+    rule.frequency,
+    rule.interval_value,
+    rule.last_generated_at
+  );
+  const [inserted, , , updated] = await env.DB.batch<Row>([
+    insert,
+    auditCreated,
+    env.DB.prepare(
+      `UPDATE recurring_rules SET next_due_at=?, last_generated_at=?, updated_at=?
+       WHERE id=? AND next_due_at=?`
+    ).bind(next, rule.next_due_at, at, idVal, rule.next_due_at),
+    env.DB.prepare('SELECT * FROM recurring_rules WHERE id=?').bind(idVal),
+  ]);
+  if (!inserted.meta.changes)
     throw new HttpError(
       409,
-      'A transaction for this due date was already generated (possibly by a concurrent request).'
+      'A transaction for this due date already exists. The rule moved on to its next date.'
     );
-  const next = advanceDue(rule.next_due_at, rule.frequency, rule.interval_value);
-  await env.DB.prepare(
-    'UPDATE recurring_rules SET next_due_at=?, last_generated_at=?, updated_at=? WHERE id=?'
-  )
-    .bind(next, rule.next_due_at, at, idVal)
-    .run();
-  const createdTx = await env.DB.prepare('SELECT * FROM transactions WHERE id=?')
-    .bind(txId)
-    .first<Row>();
-  await audit(env, 'transaction', txId, 'create', null, createdTx, { recurring: true });
-  const updated = await env.DB.prepare('SELECT * FROM recurring_rules WHERE id=?')
-    .bind(idVal)
-    .first<Row>();
-  return json({ ok: true, txId, nextDue: next, rule: updated });
+  return json({ ok: true, txId, nextDue: next, rule: updated.results[0] });
 }
 
 async function skipRecurring(env: Env, idVal: string): Promise<Response> {
@@ -1707,7 +1723,12 @@ async function skipRecurring(env: Env, idVal: string): Promise<Response> {
     .first<Row>();
   if (!rule) throw new HttpError(404, 'Recurring rule not found');
   const at = now();
-  const next = advanceDue(rule.next_due_at, rule.frequency, rule.interval_value);
+  const next = advanceDue(
+    rule.next_due_at,
+    rule.frequency,
+    rule.interval_value,
+    rule.last_generated_at
+  );
   await env.DB.prepare('UPDATE recurring_rules SET next_due_at=?, updated_at=? WHERE id=?')
     .bind(next, at, idVal)
     .run();
@@ -1728,10 +1749,24 @@ async function toggleRecurring(env: Env, idVal: string): Promise<Response> {
   if (!rule) throw new HttpError(404, 'Recurring rule not found');
   const at = now();
   const active = rule.is_active ? 0 : 1;
-  await env.DB.prepare('UPDATE recurring_rules SET is_active=?, updated_at=? WHERE id=?')
-    .bind(active, at, idVal)
+  // Resuming starts from the next future date: what fell due while paused was not wanted.
+  let next: string = rule.next_due_at;
+  let last: string | null = rule.last_generated_at;
+  while (active && next < at) {
+    const following = advanceDue(next, rule.frequency, rule.interval_value, last);
+    last = next;
+    next = following;
+  }
+  await env.DB.prepare(
+    'UPDATE recurring_rules SET is_active=?, next_due_at=?, updated_at=? WHERE id=?'
+  )
+    .bind(active, next, at, idVal)
     .run();
-  await audit(env, 'recurring_rule', idVal, 'update', rule, { ...rule, is_active: active });
+  await audit(env, 'recurring_rule', idVal, 'update', rule, {
+    ...rule,
+    is_active: active,
+    next_due_at: next,
+  });
   return json({ ok: true, is_active: active });
 }
 
@@ -1808,7 +1843,8 @@ async function handleImportCsv(env: Env, request: Request, url: URL): Promise<Re
 }
 
 async function handleRestoreBackup(env: Env, request: Request): Promise<Response> {
-  const b = await readJson(request, 20_000_000);
+  // Receipts are stored inside the backup, so it can be far bigger than other requests.
+  const b = await readJson(request, 50_000_000);
   const result = await restoreBackup(env, b);
   return json(result);
 }
@@ -2042,9 +2078,13 @@ export async function route(request: Request, url: URL, env: Env): Promise<Respo
     }
     if (m === 'PUT' && !seg[3]) return res(await updateTransaction(env, request, txId));
     if (m === 'DELETE' && !seg[3])
-      return res(await deleteTransaction(env, txId, url.searchParams.get('hard') === '1'));
+      return res(
+        url.searchParams.get('hard') === '1'
+          ? await purgeTransaction(env, txId)
+          : await softDeleteTransaction(env, txId)
+      );
     if (m === 'POST' && seg[3] === 'restore') return res(await restoreTransaction(env, txId));
-    if (m === 'POST' && seg[3] === 'purge') return res(await deleteTransaction(env, txId, true));
+    if (m === 'POST' && seg[3] === 'purge') return res(await purgeTransaction(env, txId));
   }
   if (p === '/api/transfers') {
     if (m === 'POST') return res(await createTransfer(env, request));

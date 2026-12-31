@@ -293,6 +293,9 @@ export function TxForm({
         // Send explicitly (including null) on edit so clearing the refund
         // link server-side actually clears it instead of being ignored.
         payload.refundsTransactionId = refundsTxId || (id ? null : undefined);
+      } else if (id) {
+        // A refund changed into an expense no longer refunds anything.
+        payload.refundsTransactionId = null;
       }
 
       if (hasSplits) {
@@ -317,8 +320,11 @@ export function TxForm({
         : await api.createTransaction(payload);
       const txId = saved.id;
 
-      if (txId && staged.length) {
-        for (const s of staged) {
+      // The transaction is saved by now, so a failed upload must not keep the form
+      // open: saving again would add the transaction a second time.
+      let failed = 0;
+      for (const s of staged) {
+        try {
           await api.createAttachment({
             transactionId: txId,
             kind: s.file.type.startsWith('image/') ? 'image' : 'file',
@@ -327,10 +333,18 @@ export function TxForm({
             mimeType: s.file.type || 'application/octet-stream',
             sizeBytes: s.file.size,
           });
+        } catch {
+          failed++;
         }
       }
 
-      toast(id ? 'Transaction updated' : 'Transaction saved');
+      toast(
+        failed
+          ? `Saved, but ${failed} attachment${failed === 1 ? '' : 's'} failed to upload. Add ${failed === 1 ? 'it' : 'them'} again from the entry.`
+          : id
+            ? 'Transaction updated'
+            : 'Transaction saved'
+      );
       close();
       applyChanges(saved, description);
     } catch (ex) {

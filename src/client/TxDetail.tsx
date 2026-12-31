@@ -29,6 +29,7 @@ export function TxDetail({
   const [attach, setAttach] = useState<AttachmentRow[]>([]);
   const [loadErr, setLoadErr] = useState('');
   const [confirm, setConfirm] = useState(false);
+  const [actionErr, setActionErr] = useState('');
   const [busyAction, setBusyAction] = useState<'' | 'restore' | 'purge'>('');
 
   const load = useCallback(async () => {
@@ -55,6 +56,21 @@ export function TxDetail({
     toast(msg);
     await load();
     await refresh();
+  };
+
+  /** Run a Trash action, then leave: a purged entry can't be loaded again. */
+  const finish = async (kind: 'restore' | 'purge', action: () => Promise<unknown>, msg: string) => {
+    setBusyAction(kind);
+    setActionErr('');
+    try {
+      await action();
+      toast(msg);
+      await refresh(); // first, so the Trash list behind is current when this closes
+      close();
+    } catch (e) {
+      setActionErr(e instanceof Error ? e.message : 'Something went wrong');
+      setBusyAction('');
+    }
   };
 
   if (loadErr)
@@ -226,6 +242,7 @@ export function TxDetail({
         {!audit.length && <Empty text="No history recorded." />}
       </section>
 
+      {actionErr && <Err msg={actionErr} />}
       <div className="detailactions">
         {!fromTrash ? (
           <>
@@ -246,32 +263,14 @@ export function TxDetail({
             <button
               className="primary"
               disabled={!!busyAction}
-              onClick={async () => {
-                setBusyAction('restore');
-                try {
-                  await api.restoreTransaction(id);
-                  await after('Restored');
-                  close();
-                } finally {
-                  setBusyAction('');
-                }
-              }}
+              onClick={() => finish('restore', () => api.restoreTransaction(id), 'Restored')}
             >
               {busyAction === 'restore' ? 'Restoring…' : 'Restore'}
             </button>
             <button
               className="danger"
               disabled={!!busyAction}
-              onClick={async () => {
-                setBusyAction('purge');
-                try {
-                  await api.purgeTransaction(id);
-                  await after('Permanently deleted');
-                  close();
-                } finally {
-                  setBusyAction('');
-                }
-              }}
+              onClick={() => finish('purge', () => api.purgeTransaction(id), 'Permanently deleted')}
             >
               {busyAction === 'purge' ? 'Deleting…' : 'Delete forever'}
             </button>
@@ -364,7 +363,17 @@ function Attachments({
           <a href={a.url} target="_blank" rel="noreferrer" download={a.file_name}>
             {a.file_name || 'Attachment'}
           </a>
-          <button className="outline" onClick={() => api.deleteAttachment(a.id).then(onChanged)}>
+          <button
+            className="outline"
+            onClick={() =>
+              api
+                .deleteAttachment(a.id)
+                .then(onChanged)
+                .catch((e) =>
+                  onToast(e instanceof Error ? e.message : 'Unable to remove attachment')
+                )
+            }
+          >
             Remove
           </button>
         </div>
