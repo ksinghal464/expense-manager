@@ -471,50 +471,8 @@ async function writeAndReadBack(
   };
 }
 
-const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-
-/**
- * Create a record under an id chosen by the client, so that sending it again
- * (the reply to the first try was lost, or it waited on a phone without a
- * connection) finds the record instead of adding a second one. The check only
- * runs when creating fails, so an ordinary save costs nothing extra.
- */
-async function createOnce(
-  env: Env,
-  b: Record<string, unknown>,
-  table: 'transactions' | 'transfers' | 'attachments',
-  create: (newId: string) => Promise<Response>
-): Promise<Response> {
-  const given = optStr(b, 'id');
-  if (given && !UUID_RE.test(given)) throw new HttpError(400, 'id must be a UUID');
-  try {
-    return await create(given || id());
-  } catch (e) {
-    // Also when it has been moved to Trash since: it did arrive.
-    const row =
-      given && (await env.DB.prepare(`SELECT * FROM ${table} WHERE id=?`).bind(given).first<Row>());
-    if (!row) throw e;
-    let ids: string[] = [];
-    if (table === 'transactions') ids = [row.id, row.refunds_transaction_id];
-    if (table === 'transfers') {
-      const legs = env.DB.prepare('SELECT id FROM transactions WHERE transfer_id=?').bind(row.id);
-      ids = (await legs.all<Row>()).results.map((r) => r.id);
-    }
-    const [rows, tags] = await batchAll(env, changedRowsStmts(env, ids));
-    return json({
-      id: row.id,
-      existed: true,
-      affected: changedRows(rows, tags),
-      masterChanged: true,
-    });
-  }
-}
-
-async function createTransaction(
-  env: Env,
-  b: Record<string, unknown>,
-  txId: string
-): Promise<Response> {
+async function createTransaction(env: Env, request: Request): Promise<Response> {
+  const b = await readJson(request);
   const at = now();
   const accountId = str(b, 'accountId');
   const type = str(b, 'type');
@@ -556,6 +514,7 @@ async function createTransaction(
   if (refundsTransactionId) checkRefundTarget(lk.refundTarget, type);
   if (isSplitParent) checkSplits(splits, lk.splitCategories, amountMinor);
 
+  const txId = id();
   const writes: D1PreparedStatement[] = [];
   let masterChanged = false;
   let payeeId = explicitPayeeId;
@@ -999,11 +958,8 @@ function methodAccounts(r: D1Result<Row>): Map<string, string> {
 const METHODS_IN = `SELECT id, account_id FROM payment_methods WHERE deleted_at IS NULL
   AND id IN (SELECT value FROM json_each(?))`;
 
-async function createTransfer(
-  env: Env,
-  b: Record<string, unknown>,
-  transferId: string
-): Promise<Response> {
+async function createTransfer(env: Env, request: Request): Promise<Response> {
+  const b = await readJson(request);
   const at = now();
   const fromAccountId = str(b, 'fromAccountId');
   const toAccountId = str(b, 'toAccountId');
@@ -1038,6 +994,7 @@ async function createTransfer(
   const outDescription = customDescription || `Transfer to ${toAcc.name}`;
   const inDescription = customDescription || `Transfer from ${fromAcc.name}`;
 
+  const transferId = id();
   const outId = id();
   const inId = id();
   const transfer = {
@@ -1513,11 +1470,8 @@ async function listAttachments(env: Env, url: URL): Promise<Response> {
   return json(r.results.map(mapAttachment));
 }
 
-async function createAttachment(
-  env: Env,
-  b: Record<string, unknown>,
-  attachmentId: string
-): Promise<Response> {
+async function createAttachment(env: Env, request: Request): Promise<Response> {
+  const b = await readJson(request, 3_000_000);
   const at = now();
   const transactionId = str(b, 'transactionId');
   if (!transactionId || !(await exists(env, 'transactions', transactionId)))
@@ -1535,7 +1489,7 @@ async function createAttachment(
   if (sizeBytes !== null && (sizeBytes < 0 || sizeBytes > 5_000_000))
     throw new HttpError(400, 'sizeBytes must be between 0 and 5,000,000');
   const a = {
-    id: attachmentId,
+    id: id(),
     transaction_id: transactionId,
     provider: kind,
     external_file_id: url,
@@ -2108,12 +2062,7 @@ export async function route(request: Request, url: URL, env: Env): Promise<Respo
 
   if (p === '/api/transactions') {
     if (m === 'GET') return res(await listTransactions(env, url));
-    if (m === 'POST') {
-      const b = await readJson(request);
-      return res(
-        await createOnce(env, b, 'transactions', (newId) => createTransaction(env, b, newId))
-      );
-    }
+    if (m === 'POST') return res(await createTransaction(env, request));
   }
   if (seg[1] === 'transactions' && seg[2]) {
     const txId = seg[2];
@@ -2142,10 +2091,7 @@ export async function route(request: Request, url: URL, env: Env): Promise<Respo
     if (m === 'POST' && seg[3] === 'purge') return res(await purgeTransaction(env, txId));
   }
   if (p === '/api/transfers') {
-    if (m === 'POST') {
-      const b = await readJson(request);
-      return res(await createOnce(env, b, 'transfers', (newId) => createTransfer(env, b, newId)));
-    }
+    if (m === 'POST') return res(await createTransfer(env, request));
   }
   if (seg[1] === 'transfers' && seg[2]) {
     if (m === 'PUT') return res(await updateTransfer(env, request, seg[2]));
@@ -2203,12 +2149,7 @@ export async function route(request: Request, url: URL, env: Env): Promise<Respo
   // attachments
   if (seg[1] === 'attachments') {
     if (m === 'GET' && !seg[2]) return res(await listAttachments(env, url));
-    if (m === 'POST' && !seg[2]) {
-      const b = await readJson(request, 3_000_000);
-      return res(
-        await createOnce(env, b, 'attachments', (newId) => createAttachment(env, b, newId))
-      );
-    }
+    if (m === 'POST' && !seg[2]) return res(await createAttachment(env, request));
     if (m === 'DELETE' && seg[2])
       return res(await softDelete(env, 'attachments', 'attachment', seg[2]));
   }
