@@ -7,10 +7,11 @@ import { sqliteEnv } from './sqliteEnv';
 // Run the route SQL against real SQLite, rather than mocking query results.
 let db: DatabaseSync;
 let env: Env;
+let stats: { roundTrips: number };
 const at = '2026-10-01T00:00:00.000Z';
 
 beforeEach(() => {
-  ({ db, env } = sqliteEnv());
+  ({ db, env, stats } = sqliteEnv());
   db.prepare(
     `INSERT INTO accounts (id,name,opening_balance_at,created_at,updated_at)
     VALUES ('test-account','Test',?,?,?)`
@@ -31,6 +32,24 @@ async function request(path: string, method = 'GET') {
   const url = new URL(path, 'https://example.test');
   return route(new Request(url, { method }), url, env);
 }
+
+describe('transaction list', () => {
+  it('returns rows with their tags and the total in one round trip', async () => {
+    for (const id of ['a', 'b', 'c']) transaction(id, false);
+    transaction('gone', true);
+    db.exec(
+      `INSERT INTO tags (id,name,created_at,updated_at) VALUES ('T1','trip','${at}','${at}'),('T2','say "hi", ok','${at}','${at}')`
+    );
+    db.exec("INSERT INTO transaction_tags (transaction_id,tag_id) VALUES ('b','T1'),('b','T2')");
+    stats.roundTrips = 0;
+    const page = (await (await request('/api/transactions?total=1&limit=2')).json()) as any;
+    expect(stats.roundTrips).toBe(1);
+    expect(page.total).toBe(3);
+    expect(page.rows.map((r: any) => r.id)).toEqual(['c', 'b']);
+    expect(page.rows[0].tags).toEqual([]);
+    expect(page.rows[1].tags.sort()).toEqual(['say "hi", ok', 'trip']);
+  });
+});
 
 describe('fresh paged lists', () => {
   it('only lists deleted transactions and paginates timestamp ties without duplicates', async () => {

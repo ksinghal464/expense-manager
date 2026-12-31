@@ -371,7 +371,17 @@ async function mergeBalance(
 }
 
 export function Dashboard() {
-  const { accounts, categories, methods, transactions, go, open, openActivity } = useStore();
+  const {
+    accounts,
+    categories,
+    methods,
+    transactions,
+    historyLoaded,
+    revision,
+    go,
+    open,
+    openActivity,
+  } = useStore();
   const closedMethodIds = useMemo(
     () => new Set(methods.filter((m) => !m.is_active).map((m) => m.id)),
     [methods]
@@ -393,7 +403,7 @@ export function Dashboard() {
           setLoadError(e instanceof Error ? e.message : 'Unable to load dashboard');
       });
     return () => controller.abort();
-  }, [transactions, attempt]);
+  }, [revision, attempt]);
   const persisted = useMemo(() => loadPersisted(), []);
   const groupByCategory = useMemo(
     () => (rows: CategoryTotal[]) => groupCategoryTotals(rows, categories),
@@ -738,7 +748,9 @@ export function Dashboard() {
             onOpenRef={(refId) => open({ kind: 'detail', id: refId })}
           />
         ))}
-        {!transactions.length && <Empty text="No transactions yet." />}
+        {!transactions.length && (
+          <Empty text={historyLoaded ? 'No transactions yet.' : 'Loading…'} />
+        )}
       </section>
     </main>
   );

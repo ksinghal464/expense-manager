@@ -1,3 +1,4 @@
+import type { HistoryPage } from './history';
 import type {
   Account,
   Category,
@@ -146,6 +147,8 @@ export const api = {
     const p = qs ? `?${new URLSearchParams(qs)}` : '';
     return req<TxView[]>(`/api/transactions${p}`);
   },
+  transactionPage: (limit: number, offset: number) =>
+    req<HistoryPage>(`/api/transactions?total=1&limit=${limit}&offset=${offset}`),
   transaction: (id: string) => req<TxDetail>(`/api/transactions/${id}`),
   transactionAudit: (id: string) => req<AuditEntry[]>(`/api/transactions/${id}/audit`),
   createTransaction: (body: Record<string, unknown>) =>

@@ -724,8 +724,8 @@ function DataTab() {
 
 // ---------------- Trash ----------------
 function TrashTab() {
-  const { open, categories, refresh, toast, transactions } = useStore();
-  const page = useFreshPage(api.trash, trashCursor, transactions);
+  const { open, categories, refresh, toast, revision } = useStore();
+  const page = useFreshPage(api.trash, trashCursor, revision);
   const items = page.rows;
   const [confirming, setConfirming] = useState(false);
 
@@ -774,8 +774,8 @@ function TrashTab() {
 
 // ---------------- Audit ----------------
 function AuditTab() {
-  const { accounts, categories, methods, payees, open, transactions } = useStore();
-  const page = useFreshPage(api.audit, auditCursor, transactions);
+  const { accounts, categories, methods, payees, open, revision } = useStore();
+  const page = useFreshPage(api.audit, auditCursor, revision);
   const [expanded, setExpanded] = useState<string | null>(null);
 
   return (

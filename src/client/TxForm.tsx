@@ -62,6 +62,7 @@ export function TxForm({
     applyChanges,
     toast,
     transactions,
+    historyLoaded,
   } = useStore();
 
   const [loading, setLoading] = useState(!!id);
@@ -209,7 +210,7 @@ export function TxForm({
   useEffect(() => {
     if (id || refundOf || catPicked || type === 'transfer') return;
     setCategoryId(suggestCategory(transactions, categories, payee, type));
-  }, [payee, type]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [payee, type, historyLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const expenses = useMemo(
     // A transfer's outgoing leg is transaction_type='expense' too, but it
     // isn't a real expense — exclude it so it can't be picked as a refund

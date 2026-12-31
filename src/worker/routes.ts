@@ -99,25 +99,6 @@ async function tagsFor(env: Env, txId: string): Promise<string[]> {
   return r.results.map((x) => x.name);
 }
 
-async function tagsForMany(env: Env, txIds: string[]): Promise<Record<string, string[]>> {
-  const map: Record<string, string[]> = {};
-  if (!txIds.length) return map;
-  // Chunk to stay well under D1's per-statement bound-variable limit.
-  const CHUNK = 100;
-  for (let i = 0; i < txIds.length; i += CHUNK) {
-    const slice = txIds.slice(i, i + CHUNK);
-    const ph = slice.map(() => '?').join(',');
-    const r = await env.DB.prepare(
-      `SELECT tt.transaction_id AS tid, tg.name FROM transaction_tags tt JOIN tags tg ON tg.id=tt.tag_id
-       WHERE tt.transaction_id IN (${ph})`
-    )
-      .bind(...slice)
-      .all<Row>();
-    for (const x of r.results) (map[x.tid] ||= []).push(x.name);
-  }
-  return map;
-}
-
 async function txBase(env: Env, txId: string): Promise<Row | null> {
   return env.DB.prepare(`${TX_SELECT} WHERE t.id=?`).bind(txId).first<Row>();
 }
@@ -214,16 +195,31 @@ async function listTransactions(env: Env, url: URL, trashOnly = false): Promise<
     params.push(to);
   }
 
-  const r = await env.DB.prepare(
-    `${TX_SELECT} WHERE ${clauses.join(' AND ')} ORDER BY t.occurred_at DESC, t.created_at DESC, t.id DESC LIMIT ? OFFSET ?`
-  )
-    .bind(...params, limit, offset)
-    .all<Row>();
-  const tags = await tagsForMany(
-    env,
-    r.results.map((x) => x.id)
-  );
-  return json(r.results.map((t) => ({ ...t, tags: tags[t.id] || [] })));
+  const where = clauses.join(' AND ');
+  // Tags come back with each row, so a page is a single D1 round trip.
+  const page = env.DB.prepare(
+    `SELECT t.*, (SELECT json_group_array(tg.name) FROM transaction_tags tt JOIN tags tg ON tg.id=tt.tag_id
+       WHERE tt.transaction_id=t.id) AS tags
+     FROM (${TX_SELECT} WHERE ${where} ORDER BY t.occurred_at DESC, t.created_at DESC, t.id DESC LIMIT ? OFFSET ?) t
+     ORDER BY t.occurred_at DESC, t.created_at DESC, t.id DESC`
+  ).bind(...params, limit, offset);
+  const withTags = (r: D1Result<Row>) =>
+    r.results.map((t) => ({ ...t, tags: JSON.parse(t.tags) as string[] }));
+
+  if (url.searchParams.get('total') !== '1') return json(withTags(await page.all<Row>()));
+  // The page and the total are read in one transaction, so they always agree.
+  const [rows, count] = await env.DB.batch<Row>([
+    page,
+    env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM transactions t
+       LEFT JOIN accounts a ON a.id=t.account_id
+       LEFT JOIN categories c ON c.id=t.category_id
+       LEFT JOIN payees p ON p.id=t.payee_id
+       LEFT JOIN payment_methods pm ON pm.id=t.payment_method_id
+       WHERE ${where}`
+    ).bind(...params),
+  ]);
+  return json({ rows: withTags(rows), total: count.results[0].n });
 }
 
 // ---------------- transaction writes ----------------

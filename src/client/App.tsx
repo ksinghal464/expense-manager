@@ -98,8 +98,20 @@ function isMaster(m: Modal): boolean {
 }
 
 function Shell() {
-  const { loading, error, needsLogin, page, go, modal, open, close, notify, accounts, refresh } =
-    useStore();
+  const {
+    loading,
+    error,
+    needsLogin,
+    page,
+    go,
+    modal,
+    open,
+    close,
+    notify,
+    accounts,
+    refresh,
+    historyLoaded,
+  } = useStore();
   const [themePref, cycleTheme] = useTheme();
   const ThemeIcon = THEME_ICON[themePref];
   const canAdd = !error && !loading && accounts.length > 0;
@@ -229,7 +241,12 @@ function Shell() {
             sub="Bank SMS screenshots, read on your device"
             onClose={close}
           />
-          <ScreenshotImport close={close} />
+          {/* Its duplicate check needs every transaction. */}
+          {historyLoaded ? (
+            <ScreenshotImport close={close} />
+          ) : (
+            <div className="loading">Loading your transactions…</div>
+          )}
         </Overlay>
       )}
 

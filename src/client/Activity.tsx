@@ -53,6 +53,7 @@ const DATE_PRESETS: { key: string; label: string; from: () => string; to: () => 
 export function Activity() {
   const {
     transactions,
+    historyLoaded,
     accounts,
     methods,
     categories,
@@ -453,8 +454,14 @@ export function Activity() {
 
       <div className="filterline">
         <span>
-          {visible.length} entries · {narrowsWithinAccount ? 'Net' : 'Balance'}{' '}
-          <b className={overallBalance >= 0 ? 'positive' : ''}>{money(overallBalance)}</b>
+          {historyLoaded ? (
+            <>
+              {visible.length} entries · {narrowsWithinAccount ? 'Net' : 'Balance'}{' '}
+              <b className={overallBalance >= 0 ? 'positive' : ''}>{money(overallBalance)}</b>
+            </>
+          ) : (
+            'Loading all entries…'
+          )}
         </span>
         <div className="filtertools">
           <div className="segmented small">
@@ -500,7 +507,7 @@ export function Activity() {
             className="outline filtersbtn"
             title="Download the entries shown here as an Excel file"
             onClick={doExport}
-            disabled={exporting || !visible.length}
+            disabled={exporting || !historyLoaded || !visible.length}
           >
             <IconDownload size={14} /> {exporting ? 'Exporting…' : 'Export'}
           </button>
@@ -639,14 +646,16 @@ export function Activity() {
             key={t.id}
             t={t}
             categories={categories}
-            balance={balanceById[t.id]}
+            balance={historyLoaded ? balanceById[t.id] : undefined}
             balanceLabel={narrowsWithinAccount ? 'Net' : 'Bal'}
             onClick={() => open({ kind: 'detail', id: t.id })}
             onOpenRef={(refId) => open({ kind: 'detail', id: refId })}
           />
         ))}
-        {!visible.length && <Empty text="No matching transactions." />}
-        {pageCount > 1 && (
+        {!visible.length && (
+          <Empty text={historyLoaded ? 'No matching transactions.' : 'Loading…'} />
+        )}
+        {historyLoaded && pageCount > 1 && (
           <div className="list-pagination" role="navigation" aria-label="Activity pages">
             <button
               className="outline"

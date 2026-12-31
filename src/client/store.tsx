@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import { api, ApiError } from './api';
 import { mergeChanges, type TxChanges } from './txMerge';
+import { loadHistory, PAGE_SIZE } from './history';
 import {
   parseRoute,
   routeUrl,
@@ -57,7 +58,12 @@ export interface Store {
   tags: Tag[];
   smsMappings: SmsMapping[];
   suggestions: string[];
+  /** Newest first. Until `historyLoaded`, only the most recent ones (or none yet). */
   transactions: TxView[];
+  /** Every transaction is in `transactions`, so totals over it are meaningful. */
+  historyLoaded: boolean;
+  /** Changes when data is saved or reloaded, but not when the history finishes loading. */
+  revision: number;
   /** Current location, mirrored in the browser URL. */
   route: Route;
   page: Page;
@@ -99,29 +105,6 @@ const EMPTY: Bootstrap = {
   suggestions: [],
   recurring: [],
 };
-
-const PAGE_SIZE = 500;
-const MAX_PAGES = 40; // hard safety cap (~20k transactions) against unbounded fetch loops
-
-/**
- * Fetch every transaction by paging through the server's limit/offset API
- * instead of relying on a single capped request. Previously the app only
- * ever loaded the newest 500 transactions, silently hiding older ones from
- * search, filters, running balances, and dashboards once that cap was
- * exceeded.
- */
-async function fetchAllTransactions(): Promise<TxView[]> {
-  const all: TxView[] = [];
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const batch = await api.transactions({
-      limit: String(PAGE_SIZE),
-      offset: String(page * PAGE_SIZE),
-    });
-    all.push(...batch);
-    if (batch.length < PAGE_SIZE) break;
-  }
-  return all;
-}
 
 // ---- browser history ----
 // The page, Activity filters, Manage tab and an open transaction detail live
@@ -301,14 +284,54 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setSuggestions(src.suggestions || []);
   }, []);
 
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const shown = useRef(false); // the first load has put the app on screen
+  const [revision, setRevision] = useState(0);
+  const refreshSeq = useRef(0);
+  // Saves made since the current refresh started; its rows may predate them.
+  const savedMeanwhile = useRef<TxChanges[]>([]);
+
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeq.current;
+    const current = () => seq === refreshSeq.current; // a newer refresh replaces this one
+    savedMeanwhile.current = [];
+    const withSaves = (rows: TxView[]) =>
+      savedMeanwhile.current.reduce(
+        (list, c) => mergeChanges(list, c.affected || [], c.removed || []),
+        rows
+      );
+    const initial = !shown.current;
     try {
-      const [b, t] = await Promise.all([api.bootstrap(), fetchAllTransactions()]);
-      applyBootstrap(b);
-      setTransactions(t || []);
+      const [b, t] = await Promise.all([
+        api.bootstrap().then((b) => {
+          // First load: show the app now and let the history follow.
+          if (initial && current()) {
+            shown.current = true;
+            applyBootstrap(b);
+            setError('');
+            setNeedsLogin(false);
+            setLoading(false);
+          }
+          return b;
+        }),
+        loadHistory(
+          (offset) => api.transactionPage(PAGE_SIZE, offset),
+          (rows) => {
+            if (initial && current()) setTransactions(withSaves(rows));
+          }
+        ),
+      ]);
+      if (!current()) return;
+      if (!initial) {
+        applyBootstrap(b);
+        setRevision((n) => n + 1);
+      }
+      setTransactions(withSaves(t));
+      setHistoryLoaded(true);
       setError('');
       setNeedsLogin(false);
     } catch (e) {
+      if (!current()) return;
       if (e instanceof ApiError && e.status === 401) {
         setNeedsLogin(true);
         setError('');
@@ -327,7 +350,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         );
       }
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }, [applyBootstrap]);
 
@@ -335,6 +358,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   suggestionsRef.current = suggestions;
   const applyChanges = useCallback(
     (c: TxChanges, description?: string) => {
+      savedMeanwhile.current.push(c);
+      setRevision((n) => n + 1);
       setTransactions((prev) => mergeChanges(prev, c.affected || [], c.removed || []));
       const d = description?.trim().toLowerCase();
       const newSuggestion = !!d && !suggestionsRef.current.some((x) => x.toLowerCase() === d);
@@ -370,6 +395,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       smsMappings,
       suggestions,
       transactions,
+      historyLoaded,
+      revision,
       route,
       page: route.page,
       modal,
@@ -396,6 +423,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       smsMappings,
       suggestions,
       transactions,
+      historyLoaded,
+      revision,
       route,
       modal,
       go,
