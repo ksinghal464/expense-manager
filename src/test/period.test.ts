@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { periodStart, parseDDMMYYYY, toISTDate, istDateTimeToUTC } from '../shared/period';
+import {
+  periodEnd,
+  PERIOD_PRESETS,
+  periodStart,
+  parseDDMMYYYY,
+  toISTDate,
+  istDateTimeToUTC,
+} from '../shared/period';
 
 const at = (iso: string) => Date.parse(iso);
 
@@ -44,5 +51,22 @@ describe('backup file names', () => {
     expect(backupFileName('2026-10-30T12:15:00.000Z')).toBe(
       'expense-manager-backup-2026-10-30_1745.json'
     );
+  });
+});
+
+describe('periodEnd', () => {
+  const now = Date.parse('2026-12-31T16:30:00.000Z'); // 31 Dec 2026, 10 pm IST (a Thursday)
+  it('is the start of the next period in IST', () => {
+    const newYear = '2026-12-31T18:30:00.000Z';
+    expect(periodEnd('day', now)).toBe(newYear);
+    expect(periodEnd('month', now)).toBe(newYear);
+    expect(periodEnd('year', now)).toBe(newYear);
+    expect(periodEnd('week', now)).toBe('2027-01-03T18:30:00.000Z');
+    expect(periodEnd('month', Date.parse('2026-01-31T19:00:00Z'))).toBe('2026-02-28T18:30:00.000Z');
+  });
+  it('keeps an entry dated 5 January out of every preset but All time', () => {
+    const later = '2027-01-05T06:00:00.000Z';
+    const included = PERIOD_PRESETS.filter((p) => later < (p.to(now) ?? '9'));
+    expect(included.map((p) => p.key)).toEqual(['all']);
   });
 });

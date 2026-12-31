@@ -31,10 +31,15 @@ export default {
   },
 
   async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
-    const result = await runRecurring(env);
-    console.log(
-      `recurring: created=${result.created} skipped=${result.skipped} deactivated=${result.deactivated}`
-    );
+    // The backup must run even when the recurring entries fail.
+    try {
+      const result = await runRecurring(env);
+      console.log(
+        `recurring: created=${result.created} skipped=${result.skipped} deactivated=${result.deactivated}`
+      );
+    } catch (e) {
+      console.error('recurring: run failed', e);
+    }
     try {
       const status = await driveStatus(env);
       if (status.configured && status.connected && status.autoBackup) {

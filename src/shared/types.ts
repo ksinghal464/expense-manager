@@ -202,6 +202,13 @@ export interface Bootstrap {
   suggestions: string[];
   recurring: RecurringRule[];
   smsMappings?: SmsMapping[];
+  backupProblem?: BackupProblem | null;
+}
+
+/** Automatic Drive backup is switched on but not working. */
+export interface BackupProblem {
+  reason: 'disconnected' | 'failed' | 'late';
+  lastBackupAt: string | null;
 }
 
 export interface DashboardFrame {

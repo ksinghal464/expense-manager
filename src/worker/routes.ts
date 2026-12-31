@@ -28,6 +28,7 @@ import {
   driveRestore,
   driveSetAutoBackup,
   driveStatus,
+  backupProblem,
   setDriveBackupError,
 } from './drive';
 
@@ -1881,7 +1882,7 @@ async function handleDriveRestore(env: Env): Promise<Response> {
 
 // ---------------- bootstrap / search / audit ----------------
 async function handleBootstrap(env: Env): Promise<Response> {
-  const [accounts, categories, methods, payees, tags, suggestions, recurring, smsMappings] =
+  const [accounts, categories, methods, payees, tags, suggestions, recurring, smsMappings, backup] =
     await Promise.all([
       env.DB.prepare(
         `SELECT * FROM accounts WHERE deleted_at IS NULL AND is_active=1 ORDER BY name`
@@ -1906,6 +1907,8 @@ async function handleBootstrap(env: Env): Promise<Response> {
       env.DB.prepare(
         `SELECT * FROM sms_mappings WHERE deleted_at IS NULL ORDER BY created_at, id`
       ).all<Row>(),
+      // Only a notice: never a reason for the app not to load.
+      backupProblem(env).catch(() => null),
     ]);
   return json({
     accounts: accounts.results,
@@ -1916,6 +1919,7 @@ async function handleBootstrap(env: Env): Promise<Response> {
     suggestions: suggestions.results.map((x) => x.description),
     recurring: recurring.results,
     smsMappings: smsMappings.results,
+    backupProblem: backup,
   });
 }
 

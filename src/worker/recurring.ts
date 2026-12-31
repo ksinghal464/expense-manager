@@ -62,43 +62,51 @@ export async function runRecurring(env: Env): Promise<Generated> {
     .all<Row>();
 
   const res: Generated = { created: 0, skipped: 0, deactivated: 0 };
+  let failure: unknown;
   for (const { generated_count, ...rule } of due.results) {
-    const left = rule.no_of_payments ? rule.no_of_payments - generated_count : Infinity;
-    if (left <= 0) {
-      await env.DB.batch([
-        env.DB.prepare(`UPDATE recurring_rules SET is_active=0, updated_at=? WHERE id=?`).bind(
-          asOf,
-          rule.id
-        ),
-        auditStmt(env, 'recurring_rule', rule.id, 'update', rule, { ...rule, is_active: 0 }),
-      ]);
-      res.deactivated++;
-      continue;
-    }
+    try {
+      const left = rule.no_of_payments ? rule.no_of_payments - generated_count : Infinity;
+      if (left <= 0) {
+        await env.DB.batch([
+          env.DB.prepare(`UPDATE recurring_rules SET is_active=0, updated_at=? WHERE id=?`).bind(
+            asOf,
+            rule.id
+          ),
+          auditStmt(env, 'recurring_rule', rule.id, 'update', rule, { ...rule, is_active: 0 }),
+        ]);
+        res.deactivated++;
+        continue;
+      }
 
-    const inserts: D1PreparedStatement[] = [];
-    const audits: D1PreparedStatement[] = [];
-    let next: string = rule.next_due_at;
-    let last: string | null = rule.last_generated_at;
-    while (next <= asOf && inserts.length < Math.min(left, MAX_CATCH_UP)) {
-      const occurrence = occurrenceStmts(env, rule, next, asOf);
-      inserts.push(occurrence.insert);
-      audits.push(occurrence.audit);
-      const following = advanceDue(next, rule.frequency, rule.interval_value, last);
-      last = next;
-      next = following;
-    }
-    const out = await env.DB.batch([
-      ...inserts,
-      ...audits,
-      // Leave the rule alone if it was edited or skipped since it was read.
-      env.DB.prepare(
-        `UPDATE recurring_rules SET next_due_at=?, last_generated_at=?, updated_at=?
+      const inserts: D1PreparedStatement[] = [];
+      const audits: D1PreparedStatement[] = [];
+      let next: string = rule.next_due_at;
+      let last: string | null = rule.last_generated_at;
+      while (next <= asOf && inserts.length < Math.min(left, MAX_CATCH_UP)) {
+        const occurrence = occurrenceStmts(env, rule, next, asOf);
+        inserts.push(occurrence.insert);
+        audits.push(occurrence.audit);
+        const following = advanceDue(next, rule.frequency, rule.interval_value, last);
+        last = next;
+        next = following;
+      }
+      const out = await env.DB.batch([
+        ...inserts,
+        ...audits,
+        // Leave the rule alone if it was edited or skipped since it was read.
+        env.DB.prepare(
+          `UPDATE recurring_rules SET next_due_at=?, last_generated_at=?, updated_at=?
          WHERE id=? AND next_due_at=?`
-      ).bind(next, last, asOf, rule.id, rule.next_due_at),
-    ]);
-    for (const r of out.slice(0, inserts.length)) r.meta.changes ? res.created++ : res.skipped++;
+        ).bind(next, last, asOf, rule.id, rule.next_due_at),
+      ]);
+      for (const r of out.slice(0, inserts.length)) r.meta.changes ? res.created++ : res.skipped++;
+    } catch (e) {
+      // One bad rule doesn't hold back the others; it is due again on the next run.
+      console.error('recurring: rule failed', rule.id, e);
+      failure ??= e;
+    }
   }
+  if (failure) throw failure;
   return res;
 }
 

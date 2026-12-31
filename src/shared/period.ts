@@ -28,6 +28,15 @@ export function periodStart(kind: PeriodKind, nowMs: number = Date.now()): strin
   return new Date(startWall.getTime() - IST_OFFSET_MS).toISOString();
 }
 
+/** Exclusive end of the current period: the start of the next one, as a UTC ISO instant. */
+export function periodEnd(kind: PeriodKind, nowMs: number = Date.now()): string {
+  const start = new Date(new Date(periodStart(kind, nowMs)).getTime() + IST_OFFSET_MS);
+  if (kind === 'year') start.setUTCFullYear(start.getUTCFullYear() + 1);
+  else if (kind === 'month') start.setUTCMonth(start.getUTCMonth() + 1);
+  else start.setUTCDate(start.getUTCDate() + (kind === 'week' ? 7 : 1));
+  return new Date(start.getTime() - IST_OFFSET_MS).toISOString();
+}
+
 /** UTC ISO instant for "N days ago" (wall-clock midnight IST), inclusive of today. */
 export function daysAgo(n: number, nowMs: number = Date.now()): string {
   const w = new Date(nowMs + IST_OFFSET_MS);
@@ -89,18 +98,54 @@ export function toISTDate(iso: string): string {
 }
 
 /**
- * Canonical "since X" timeframe presets shared by the dashboard's default
+ * Canonical timeframe presets shared by the dashboard's default
  * (bootstrap) frames on the worker and the Dashboard's timeframe widgets on
  * the client, so the key/label/range mapping only exists in one place.
+ * `to` is exclusive and keeps entries dated in the future out of e.g. "Today".
  */
-export const PERIOD_PRESETS: { key: string; label: string; from: (nowMs: number) => string }[] = [
-  { key: 'today', label: 'Today', from: (n) => periodStart('day', n) },
-  { key: 'week', label: 'This week', from: (n) => periodStart('week', n) },
-  { key: 'month', label: 'This month', from: (n) => periodStart('month', n) },
-  { key: 'ytd', label: 'This year (YTD)', from: (n) => periodStart('year', n) },
-  { key: 'last30', label: 'Last 30 days', from: (n) => daysAgo(30, n) },
-  { key: 'last12m', label: 'Last 12 months', from: (n) => daysAgo(365, n) },
-  { key: 'all', label: 'All time', from: () => '1970-01-01T00:00:00.000Z' },
+export const PERIOD_PRESETS: {
+  key: string;
+  label: string;
+  from: (nowMs: number) => string;
+  to: (nowMs: number) => string | null;
+}[] = [
+  {
+    key: 'today',
+    label: 'Today',
+    from: (n) => periodStart('day', n),
+    to: (n) => periodEnd('day', n),
+  },
+  {
+    key: 'week',
+    label: 'This week',
+    from: (n) => periodStart('week', n),
+    to: (n) => periodEnd('week', n),
+  },
+  {
+    key: 'month',
+    label: 'This month',
+    from: (n) => periodStart('month', n),
+    to: (n) => periodEnd('month', n),
+  },
+  {
+    key: 'ytd',
+    label: 'This year (YTD)',
+    from: (n) => periodStart('year', n),
+    to: (n) => periodEnd('year', n),
+  },
+  {
+    key: 'last30',
+    label: 'Last 30 days',
+    from: (n) => daysAgo(30, n),
+    to: (n) => periodEnd('day', n),
+  },
+  {
+    key: 'last12m',
+    label: 'Last 12 months',
+    from: (n) => daysAgo(365, n),
+    to: (n) => periodEnd('day', n),
+  },
+  { key: 'all', label: 'All time', from: () => '1970-01-01T00:00:00.000Z', to: () => null },
 ];
 
 /** IST timestamp for file names, e.g. "2026-10-30_1745" (sorts chronologically). */

@@ -9,6 +9,7 @@ import React, {
 } from 'react';
 import { api, ApiError } from './api';
 import { mergeChanges, type TxChanges } from './txMerge';
+import { toISTDate } from '../shared/period';
 import { loadHistory, PAGE_SIZE } from './history';
 import {
   parseRoute,
@@ -26,6 +27,7 @@ import type {
   PaymentMethod,
   Payee,
   Tag,
+  BackupProblem,
   Bootstrap,
   TxView,
   SmsMapping,
@@ -62,6 +64,10 @@ export interface Store {
   transactions: TxView[];
   /** Every transaction is in `transactions`, so totals over it are meaningful. */
   historyLoaded: boolean;
+  /** Today's date in IST (yyyy-MM-dd). Changes at midnight, so "This month" etc. follow. */
+  today: string;
+  /** Why the automatic Drive backup needs attention, if it does. */
+  backupProblem: BackupProblem | null;
   /** Changes when data is saved or reloaded, but not when the history finishes loading. */
   revision: number;
   /** Current location, mirrored in the browser URL. */
@@ -88,6 +94,9 @@ export interface Store {
   notify: string;
 }
 
+/** Coming back to the app after this long also loads what changed on the server. */
+const STALE_MS = 5 * 60_000;
+
 const Ctx = createContext<Store | null>(null);
 
 export function useStore(): Store {
@@ -95,6 +104,8 @@ export function useStore(): Store {
   if (!s) throw new Error('useStore must be used inside <StoreProvider>');
   return s;
 }
+
+const istToday = () => toISTDate(new Date().toISOString());
 
 const EMPTY: Bootstrap = {
   accounts: [],
@@ -271,6 +282,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [tags, setTags] = useState<Tag[]>([]);
   const [smsMappings, setSmsMappings] = useState<SmsMapping[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [backupProblem, setBackupProblem] = useState<BackupProblem | null>(null);
   const [transactions, setTransactions] = useState<TxView[]>([]);
 
   const applyBootstrap = useCallback((b: Bootstrap | null) => {
@@ -282,6 +294,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setTags(src.tags || []);
     setSmsMappings(src.smsMappings || []);
     setSuggestions(src.suggestions || []);
+    setBackupProblem(src.backupProblem || null);
   }, []);
 
   const [historyLoaded, setHistoryLoaded] = useState(false);
@@ -291,68 +304,99 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // Saves made since the current refresh started; its rows may predate them.
   const savedMeanwhile = useRef<TxChanges[]>([]);
 
-  const refresh = useCallback(async () => {
-    const seq = ++refreshSeq.current;
-    const current = () => seq === refreshSeq.current; // a newer refresh replaces this one
-    savedMeanwhile.current = [];
-    const withSaves = (rows: TxView[]) =>
-      savedMeanwhile.current.reduce(
-        (list, c) => mergeChanges(list, c.affected || [], c.removed || []),
-        rows
-      );
-    const initial = !shown.current;
-    try {
-      const [b, t] = await Promise.all([
-        api.bootstrap().then((b) => {
-          // First load: show the app now and let the history follow.
-          if (initial && current()) {
-            shown.current = true;
-            applyBootstrap(b);
-            setError('');
-            setNeedsLogin(false);
-            setLoading(false);
-          }
-          return b;
-        }),
-        loadHistory(
-          (offset) => api.transactionPage(PAGE_SIZE, offset),
-          (rows) => {
-            if (initial && current()) setTransactions(withSaves(rows));
-          }
-        ),
-      ]);
-      if (!current()) return;
-      if (!initial) {
-        applyBootstrap(b);
-        setRevision((n) => n + 1);
-      }
-      setTransactions(withSaves(t));
-      setHistoryLoaded(true);
-      setError('');
-      setNeedsLogin(false);
-    } catch (e) {
-      if (!current()) return;
-      if (e instanceof ApiError && e.status === 401) {
-        setNeedsLogin(true);
-        setError('');
-      } else {
-        // fetch() network failures: Chrome "Failed to fetch", Safari "Load failed",
-        // Firefox "NetworkError when attempting to fetch resource."
-        const offline =
-          !navigator.onLine ||
-          (e instanceof TypeError && /fetch|network|load failed/i.test(e.message));
-        setError(
-          offline
-            ? "Can't reach the server. Check your connection, then retry."
-            : e instanceof Error
-              ? e.message
-              : 'Unable to load data'
+  const loadedAt = useRef(0);
+
+  /** `quiet`: in the background, where failing just leaves the current data on screen. */
+  const load = useCallback(
+    async (quiet: boolean) => {
+      const seq = ++refreshSeq.current;
+      const current = () => seq === refreshSeq.current; // a newer refresh replaces this one
+      savedMeanwhile.current = [];
+      const withSaves = (rows: TxView[]) =>
+        savedMeanwhile.current.reduce(
+          (list, c) => mergeChanges(list, c.affected || [], c.removed || []),
+          rows
         );
+      const initial = !shown.current;
+      try {
+        const [b, t] = await Promise.all([
+          api.bootstrap().then((b) => {
+            // First load: show the app now and let the history follow.
+            if (initial && current()) {
+              shown.current = true;
+              applyBootstrap(b);
+              setError('');
+              setNeedsLogin(false);
+              setLoading(false);
+            }
+            return b;
+          }),
+          loadHistory(
+            (offset) => api.transactionPage(PAGE_SIZE, offset),
+            (rows) => {
+              if (initial && current()) setTransactions(withSaves(rows));
+            }
+          ),
+        ]);
+        if (!current()) return;
+        if (!initial) {
+          applyBootstrap(b);
+          setRevision((n) => n + 1);
+        }
+        setTransactions(withSaves(t));
+        setHistoryLoaded(true);
+        loadedAt.current = Date.now();
+        setError('');
+        setNeedsLogin(false);
+      } catch (e) {
+        if (!current()) return;
+        if (e instanceof ApiError && e.status === 401) {
+          setNeedsLogin(true);
+          setError('');
+        } else if (!quiet) {
+          // fetch() network failures: Chrome "Failed to fetch", Safari "Load failed",
+          // Firefox "NetworkError when attempting to fetch resource."
+          const offline =
+            !navigator.onLine ||
+            (e instanceof TypeError && /fetch|network|load failed/i.test(e.message));
+          setError(
+            offline
+              ? "Can't reach the server. Check your connection, then retry."
+              : e instanceof Error
+                ? e.message
+                : 'Unable to load data'
+          );
+        }
+      } finally {
+        if (current()) setLoading(false);
       }
-    } finally {
-      if (current()) setLoading(false);
-    }
-  }, [applyBootstrap]);
+    },
+    [applyBootstrap]
+  );
+  const refresh = useCallback(() => load(false), [load]);
+
+  // A phone resumes the page as it was left, hours or days ago.
+  const [today, setToday] = useState(istToday);
+  const busy = useRef(false);
+  busy.current = !!overlay || needsLogin;
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState !== 'visible') return;
+      setToday(istToday());
+    };
+    const onReturn = () => {
+      check();
+      // Not under an open form, nor before the first load has finished.
+      if (document.visibilityState !== 'visible' || busy.current || !loadedAt.current) return;
+      if (Date.now() - loadedAt.current > STALE_MS) void load(true);
+    };
+    document.addEventListener('visibilitychange', onReturn);
+    const timer = window.setInterval(check, 30_000); // left open past midnight
+    return () => {
+      document.removeEventListener('visibilitychange', onReturn);
+      window.clearInterval(timer);
+    };
+  }, [load]);
 
   const suggestionsRef = useRef(suggestions);
   suggestionsRef.current = suggestions;
@@ -396,6 +440,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       suggestions,
       transactions,
       historyLoaded,
+      today,
+      backupProblem,
       revision,
       route,
       page: route.page,
@@ -424,6 +470,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       suggestions,
       transactions,
       historyLoaded,
+      today,
+      backupProblem,
       revision,
       route,
       modal,

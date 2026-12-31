@@ -21,7 +21,9 @@ const restoredText = (r: Restored) =>
   `Restored ${r.restored} records${r.repaired ? `, ${r.repaired} repaired (links to deleted items)` : ''}`;
 
 export function ImportExport({ onDone }: { onDone?: () => void }) {
-  const { refresh, toast } = useStore();
+  const { refresh, applyChanges, toast } = useStore();
+  /** Bring the backup notice on Home up to date. */
+  const recheckBackup = () => applyChanges({ masterChanged: true });
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const [summary, setSummary] = useState<ImportSummary | null>(null);
@@ -174,6 +176,7 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
     try {
       await api.driveBackup();
       await loadDrive();
+      recheckBackup();
       toast('Backed up to Google Drive');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Drive backup failed');
@@ -204,6 +207,7 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
     try {
       await api.driveDisconnect();
       await loadDrive();
+      recheckBackup();
       toast('Google Drive disconnected');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Unable to disconnect');
@@ -216,6 +220,7 @@ export function ImportExport({ onDone }: { onDone?: () => void }) {
     try {
       await api.driveSetAutoBackup(enabled);
       await loadDrive();
+      recheckBackup();
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Unable to update auto-backup');
     }

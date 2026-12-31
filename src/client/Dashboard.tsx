@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useStore } from './store';
 import type { ActivityFilter } from './store';
 import { api } from './api';
-import { money, categoryDisplayName, groupCategoryTotals } from './lib';
+import { money, categoryDisplayName, fmtDateTime, groupCategoryTotals } from './lib';
 import type { CategoryGroup } from './lib';
 import { Empty, Err } from './ui';
 import { accountBalances, entityTotals, rangeStats } from './stats';
@@ -10,7 +10,7 @@ import { MonthlyTrend } from './charts';
 import { CategoryPie } from './CategoryPie';
 import { CARDS, LAYOUT_KEY, parseLayout, type CardKey, type CustomWidget } from './dashboardLayout';
 import { TxRow } from './TxRow';
-import { periodStart, PERIOD_PRESETS } from '../shared/period';
+import { periodEnd, periodStart, PERIOD_PRESETS } from '../shared/period';
 import { TRANSFER_BUCKET_ID } from '../shared/types';
 import type { CategoryTotal, Dashboard as DashboardData, TxView } from '../shared/types';
 import { IconPlus } from './icons';
@@ -114,7 +114,7 @@ function BreakdownCard({
   /** Row ids to leave out (closed cards in the payment-method card). */
   hiddenIds?: Set<string>;
 }) {
-  const { openActivity, revision } = useStore();
+  const { openActivity, revision, today } = useStore();
   const [key, setKey] = useState<string>('month');
   const [type, setType] = useState<BreakdownType>('expense');
   const [fetched, setFetched] = useState<{ view: string; rows: CategoryTotal[] } | null>(null);
@@ -126,12 +126,14 @@ function BreakdownCard({
   const [showCustom, setShowCustom] = useState(false);
 
   const isCustom = key === 'custom';
-  const from = useMemo(() => {
-    if (isCustom) return customFrom ? dateInputToIso(customFrom) : periodStart('month');
+  const [from, to] = useMemo((): [string, string | null] => {
+    if (isCustom && customFrom)
+      return [dateInputToIso(customFrom), dateInputToExclusiveEndIso(customTo)];
     const preset = PERIOD_PRESETS.find((p) => p.key === key);
-    return preset ? preset.from(Date.now()) : periodStart('month');
-  }, [key, customFrom]); // eslint-disable-line react-hooks/exhaustive-deps
-  const to = isCustom && customFrom ? dateInputToExclusiveEndIso(customTo) : null;
+    return preset
+      ? [preset.from(Date.now()), preset.to(Date.now())]
+      : [periodStart('month'), periodEnd('month')];
+  }, [key, isCustom, customFrom, customTo, today]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Only ever show rows that belong to the selected view, never another view's.
   const view = [title, accountFilter, type, from, to].join('|');
@@ -350,8 +352,19 @@ function localBreakdown(transactions: TxView[], by: 'method' | 'payee') {
 }
 
 export function Dashboard() {
-  const { accounts, categories, methods, transactions, historyLoaded, go, open, openActivity } =
-    useStore();
+  const {
+    accounts,
+    categories,
+    methods,
+    transactions,
+    historyLoaded,
+    today,
+    backupProblem,
+    go,
+    setManageTab,
+    open,
+    openActivity,
+  } = useStore();
   const closedMethodIds = useMemo(
     () => new Set(methods.filter((m) => !m.is_active).map((m) => m.id)),
     [methods]
@@ -408,7 +421,7 @@ export function Dashboard() {
       activeKeys.flatMap((key): (FrameData & { key: string })[] => {
         const preset = PERIOD_PRESETS.find((p) => p.key === key);
         const range = preset
-          ? { label: preset.label, from: preset.from(Date.now()), to: null }
+          ? { label: preset.label, from: preset.from(Date.now()), to: preset.to(Date.now()) }
           : customWidgets.find((c) => c.key === key);
         if (!range) return [];
         const { label, from, to } = range;
@@ -419,7 +432,7 @@ export function Dashboard() {
             : undefined;
         return [{ key, label, from, to, stats }];
       }),
-    [activeKeys, customWidgets, historyLoaded, transactions, accountFilter, dash]
+    [activeKeys, customWidgets, historyLoaded, transactions, accountFilter, dash, today] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const balances = useMemo(
     () => (historyLoaded ? accountBalances(accounts, transactions) : dash?.balances),
@@ -464,6 +477,25 @@ export function Dashboard() {
 
   return (
     <main>
+      {backupProblem && (
+        <div className="warn backupwarn" role="status">
+          <span>
+            {
+              {
+                disconnected: 'Google Drive is disconnected, so daily backups have stopped.',
+                failed: 'The last Google Drive backup failed.',
+                late: 'The daily Google Drive backup has not run for a few days.',
+              }[backupProblem.reason]
+            }{' '}
+            {backupProblem.lastBackupAt
+              ? `Last backup: ${fmtDateTime(backupProblem.lastBackupAt)}.`
+              : 'No backup has been made yet.'}
+          </span>
+          <button className="link" onClick={() => setManageTab('data')}>
+            Fix →
+          </button>
+        </div>
+      )}
       <div className="accountscope">
         <span>Viewing</span>
         <select value={accountFilter} onChange={(e) => setAccountFilter(e.target.value)}>

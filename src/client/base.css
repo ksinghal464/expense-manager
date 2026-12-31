@@ -198,21 +198,6 @@ p {
   font-size: 15px;
   white-space: nowrap;
 }
-.fab {
-  position: fixed;
-  right: max(28px, calc((100vw - 980px) / 2 + 28px));
-  bottom: 82px;
-  width: 58px;
-  height: 58px;
-  border-radius: 50%;
-  border: 0;
-  background: var(--accent);
-  color: var(--on-accent);
-  display: grid;
-  place-items: center;
-  box-shadow: 0 10px 28px var(--accent-glow);
-  z-index: 20;
-}
 nav {
   position: fixed;
   bottom: 0;
@@ -904,10 +889,6 @@ nav .active {
   }
   .modal {
     padding: 20px;
-  }
-  .fab {
-    right: 18px;
-    bottom: 82px;
   }
   nav {
     gap: 0;

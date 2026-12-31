@@ -169,43 +169,35 @@ function Shell() {
         </div>
       )}
 
-      {canAdd && (
-        <button
-          className="fab scanfab"
-          onClick={() => open({ kind: 'scan' })}
-          title="Add from screenshot"
-          aria-label="Add from screenshot"
-        >
-          <IconScan size={22} />
-        </button>
-      )}
-
-      {canAdd && (
-        <button
-          className="fab"
-          onClick={() => open({ kind: 'tx' })}
-          title="Add transaction"
-          aria-label="Add transaction"
-        >
-          <IconPlus size={28} />
-        </button>
-      )}
-
       <nav className="tabbar" aria-label="Main">
         <div className="navbrand">
           <span className="mark">₹</span>
           <b>Expenses</b>
         </div>
         {canAdd && (
-          <button className="primary navadd" onClick={() => open({ kind: 'tx' })}>
-            <IconPlus size={18} />
-            <span>Add transaction</span>
+          <button
+            className="primary navadd"
+            onClick={() => open({ kind: 'tx' })}
+            aria-label="Add transaction"
+          >
+            <span className="icon">
+              <IconPlus size={18} />
+            </span>
+            <span className="wide">Add transaction</span>
+            <span className="narrow">Add</span>
           </button>
         )}
         {canAdd && (
-          <button className="outline navscan" onClick={() => open({ kind: 'scan' })}>
-            <IconScan size={18} />
-            <span>Scan screenshot</span>
+          <button
+            className="outline navscan"
+            onClick={() => open({ kind: 'scan' })}
+            aria-label="Add from screenshot"
+          >
+            <span className="icon">
+              <IconScan size={18} />
+            </span>
+            <span className="wide">Scan screenshot</span>
+            <span className="narrow">Scan</span>
           </button>
         )}
         {NAV.map(([id, Icon, label]) => (

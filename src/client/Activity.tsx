@@ -11,6 +11,7 @@ import {
   istDateTimeToUTC,
   toISTDate,
   periodStart,
+  periodEnd,
   previousPeriodStart,
   daysAgo,
 } from '../shared/period';
@@ -31,22 +32,32 @@ function endOfDayIso(dateStr: string): string {
 
 const DATE_PRESETS: { key: string; label: string; from: () => string; to: () => string | null }[] =
   [
-    { key: 'week', label: 'This week', from: () => periodStart('week'), to: () => null },
+    {
+      key: 'week',
+      label: 'This week',
+      from: () => periodStart('week'),
+      to: () => periodEnd('week'),
+    },
     {
       key: 'lastweek',
       label: 'Last week',
       from: () => previousPeriodStart('week'),
       to: () => periodStart('week'),
     },
-    { key: 'month', label: 'This month', from: () => periodStart('month'), to: () => null },
+    {
+      key: 'month',
+      label: 'This month',
+      from: () => periodStart('month'),
+      to: () => periodEnd('month'),
+    },
     {
       key: 'lastmonth',
       label: 'Last month',
       from: () => previousPeriodStart('month'),
       to: () => periodStart('month'),
     },
-    { key: 'last30', label: 'Last 30 days', from: () => daysAgo(30), to: () => null },
-    { key: 'ytd', label: 'YTD', from: () => periodStart('year'), to: () => null },
+    { key: 'last30', label: 'Last 30 days', from: () => daysAgo(30), to: () => periodEnd('day') },
+    { key: 'ytd', label: 'YTD', from: () => periodStart('year'), to: () => periodEnd('year') },
     { key: 'all', label: 'All time', from: () => '1970-01-01T00:00:00.000Z', to: () => null },
   ];
 

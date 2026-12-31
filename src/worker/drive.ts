@@ -1,6 +1,7 @@
 import { Env, HttpError } from './http';
 import { now } from './db';
 import { fileStamp } from '../shared/period';
+import type { BackupProblem } from '../shared/types';
 
 // -----------------------------------------------------------------------
 // Google Drive backup, using OAuth to the *user's own* Google account
@@ -146,6 +147,28 @@ export async function driveStatus(env: Env): Promise<{
     disconnectedAt,
     disconnectReason: reason === 'expired' || reason === 'manual' ? reason : null,
   };
+}
+
+/** A daily backup this old means runs are being missed. */
+const BACKUP_LATE_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** What is wrong with the automatic backup, or null when it is fine or switched off. */
+export async function backupProblem(env: Env): Promise<BackupProblem | null> {
+  const { results } = await env.DB.prepare(
+    `SELECT key, value FROM settings WHERE key IN ('drive_auto_backup','drive_refresh_token',
+       'drive_disconnect_reason','drive_last_backup_at','drive_last_backup_error')`
+  ).all<Row>();
+  const s = new Map(results.map((r) => [r.key as string, r.value as string]));
+  if (s.get('drive_auto_backup') !== '1') return null;
+  const lastBackupAt = s.get('drive_last_backup_at') || null;
+  if (!s.get('drive_refresh_token'))
+    return s.get('drive_disconnect_reason') === 'manual'
+      ? null
+      : { reason: 'disconnected', lastBackupAt };
+  if (s.get('drive_last_backup_error')) return { reason: 'failed', lastBackupAt };
+  if (lastBackupAt && Date.now() - Date.parse(lastBackupAt) > BACKUP_LATE_MS)
+    return { reason: 'late', lastBackupAt };
+  return null;
 }
 
 /**

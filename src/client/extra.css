@@ -1937,10 +1937,45 @@ input[type='file']::file-selector-button:hover {
   --sidebar-w: 232px;
 }
 .pagetitle,
-.tabbar .navbrand,
-.tabbar .navadd,
-.tabbar .navscan {
+.tabbar .navbrand {
   display: none;
+}
+/* Phones: Add and Scan sit in the middle of the bar, where they cover nothing. */
+@media (max-width: 899.98px) {
+  .tabbar .wide {
+    display: none;
+  }
+  .tabbar button:nth-last-child(-n + 2) {
+    order: 2;
+  }
+  .tabbar .navadd,
+  .tabbar .navscan {
+    order: 1;
+    width: auto;
+    background: none;
+    box-shadow: none;
+    color: var(--text-3);
+  }
+  .tabbar .navadd {
+    color: var(--accent);
+  }
+  .tabbar .navadd .icon {
+    flex: none;
+    margin: -3px 0;
+    padding: 5px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .tabbar .navscan svg {
+    width: 22px;
+    height: 22px;
+  }
+}
+@media (min-width: 900px) {
+  .tabbar .narrow {
+    display: none;
+  }
 }
 .app {
   padding-left: max(18px, env(safe-area-inset-left));
@@ -1953,7 +1988,6 @@ input[type='file']::file-selector-button:hover {
   border-radius: var(--radius-md);
   transition: color 0.15s ease;
 }
-.fab,
 .primary,
 .outline,
 .tx,
@@ -1978,9 +2012,6 @@ input[type='file']::file-selector-button:hover {
   }
   .toast {
     bottom: calc(86px + env(safe-area-inset-bottom, 0px));
-  }
-  .fab {
-    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -2013,9 +2044,6 @@ input[type='file']::file-selector-button:hover {
     margin: 0;
     font-size: var(--text-2xl);
     letter-spacing: -0.02em;
-  }
-  .fab {
-    display: none;
   }
   .toast {
     bottom: 28px;
@@ -2095,21 +2123,6 @@ input[type='file']::file-selector-button:hover {
 }
 
 /* ============ screenshot import ============ */
-.fab.scanfab {
-  width: 46px;
-  height: 46px;
-  bottom: 152px;
-  margin-right: 6px;
-  background: var(--surface);
-  color: var(--accent);
-  border: 1px solid var(--accent-border);
-  box-shadow: var(--shadow-card);
-}
-@media (max-width: 650px) {
-  .fab.scanfab {
-    bottom: calc(152px + env(safe-area-inset-bottom, 0px));
-  }
-}
 @media (min-width: 900px) {
   nav.tabbar .navscan {
     display: flex;
@@ -2533,4 +2546,15 @@ input[type='file']::file-selector-button:hover {
 .balances .balance b {
   white-space: nowrap;
   font-size: min(17px, 9.6cqi);
+}
+
+.warn.backupwarn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 12px;
+}
+.backupwarn .link {
+  flex: none;
 }

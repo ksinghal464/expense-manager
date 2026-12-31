@@ -1,5 +1,5 @@
 import { Env } from './http';
-import { periodStart, PERIOD_PRESETS } from '../shared/period';
+import { periodEnd, periodStart, PERIOD_PRESETS } from '../shared/period';
 import type { Dashboard, Account, DashboardFrame, CategoryTotal } from '../shared/types';
 import { TRANSFER_BUCKET_ID, TRANSFER_BUCKET_NAME } from '../shared/types';
 
@@ -326,8 +326,8 @@ export async function buildDashboard(env: Env): Promise<Dashboard> {
   const nowMs = Date.now();
 
   const [frameStats, categories, accounts] = await Promise.all([
-    Promise.all(DASHBOARD_PRESETS.map((p) => rangeStats(env, p.from(nowMs), null))),
-    categoryBreakdown(env, periodStart('month', nowMs), null),
+    Promise.all(DASHBOARD_PRESETS.map((p) => rangeStats(env, p.from(nowMs), p.to(nowMs)))),
+    categoryBreakdown(env, periodStart('month', nowMs), periodEnd('month', nowMs)),
     env.DB.prepare(
       `SELECT * FROM accounts WHERE deleted_at IS NULL AND is_active=1 ORDER BY name`
     ).all<Row>(),
@@ -337,7 +337,7 @@ export async function buildDashboard(env: Env): Promise<Dashboard> {
     key: p.key,
     label: p.label,
     from: p.from(nowMs),
-    to: null,
+    to: p.to(nowMs),
     ...frameStats[i],
   }));
 

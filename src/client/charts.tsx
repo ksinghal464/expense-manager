@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
+import { useStore } from './store';
 import { money } from './lib';
 import { Empty } from './ui';
 import { axisTicks, compactMoney, monthlyTotals, type MonthTotal } from './stats';
@@ -108,11 +109,12 @@ export function MonthlyTrend({
   onRemove: () => void;
   onOpenMonth: (m: MonthTotal) => void;
 }) {
+  const { today } = useStore();
   const [count, setCount] = useState(6);
   const [hover, setHover] = useState<number | null>(null);
   const months = useMemo(
     () => (ready ? monthlyTotals(transactions, count, accountId) : []),
-    [ready, transactions, count, accountId]
+    [ready, transactions, count, accountId, today] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const ticks = axisTicks(Math.max(0, ...months.map((m) => m.expense)));
   const top = ticks[ticks.length - 1];
