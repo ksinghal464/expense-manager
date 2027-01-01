@@ -1788,7 +1788,7 @@ body {
 button:disabled {
   cursor: not-allowed;
 }
-.primary .icon-svg,
+.primary:not(.navadd) .icon-svg,
 .save .icon-svg {
   margin-right: 2px;
 }
@@ -2569,4 +2569,49 @@ input[type='file']::file-selector-button:hover {
 }
 .backupwarn .link {
   flex: none;
+}
+
+/* --- alignment --- */
+/* Dropdowns (native and our pickers): one arrow, as far from the right edge as the text is from the left.
+   The browser's arrow sits against the edge and ignores the padding. */
+:root select,
+:root .picker {
+  appearance: none;
+  padding-left: 12px;
+  padding-right: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%237b8797' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4.25 6 8.25l4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px;
+  text-overflow: ellipsis;
+}
+:root .picker {
+  align-items: center;
+}
+.appbar-actions .iconbtn {
+  padding: 0;
+}
+.appbar-actions button {
+  min-height: 36px;
+}
+@media (max-width: 899.98px) {
+  .tabbar button {
+    justify-content: center;
+    padding-block: 4px;
+  }
+}
+
+.crash {
+  min-height: 100vh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-2);
+}
+.crash small {
+  color: var(--text-3);
+  overflow-wrap: anywhere;
 }

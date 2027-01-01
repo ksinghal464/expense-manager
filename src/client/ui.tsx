@@ -141,7 +141,6 @@ export function CategoryPicker({
       </span>
       <button type="button" className="picker" onClick={() => setOpen((v) => !v)}>
         <span className={selectedLabel ? '' : 'placeholder'}>{selectedLabel || placeholder}</span>
-        <span>⌄</span>
       </button>
       {open && (
         <div className="pickerpanel">

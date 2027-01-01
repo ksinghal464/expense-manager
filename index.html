@@ -29,9 +29,71 @@
         } catch (e) {}
       })();
     </script>
+    <style>
+      /* Shown until the app has started, so a slow or failed start is never a blank screen. */
+      body {
+        margin: 0;
+      }
+      #boot {
+        min-height: 100vh;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 14px;
+        font:
+          15px system-ui,
+          sans-serif;
+        color: #7b8797;
+        background: #f5f7fa;
+      }
+      [data-theme='dark'] #boot {
+        background: #0d1219;
+      }
+      #boot > * {
+        margin: 0;
+        animation: boot-in 0.2s 1s both;
+      }
+      #boot .late {
+        animation-delay: 10s;
+      }
+      [data-boot='failed'] #boot > * {
+        animation: none;
+      }
+      #boot button {
+        padding: 10px 18px;
+        border: 0;
+        border-radius: 10px;
+        font: inherit;
+        color: #fff;
+        background: #1868d1;
+      }
+      @keyframes boot-in {
+        from {
+          opacity: 0;
+          visibility: hidden;
+        }
+      }
+    </style>
+    <script>
+      // A style or script file that can't be loaded: offer a reload right away.
+      addEventListener(
+        'error',
+        function (e) {
+          if (/^(LINK|SCRIPT)$/.test(e.target.tagName) && !/icon|manifest/.test(e.target.rel || ''))
+            document.documentElement.dataset.boot = 'failed';
+        },
+        true
+      );
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="boot">
+        <p>Opening…</p>
+        <p class="late">This is taking longer than usual.</p>
+        <button class="late" onclick="location.reload()">Reload</button>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

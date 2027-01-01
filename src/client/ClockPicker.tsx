@@ -230,7 +230,6 @@ export function DateTimeField({
           onClick={() => setOpen(true)}
         >
           <span>{displayTime(time)}</span>
-          <span>⌄</span>
         </button>
       </div>
       {open && (

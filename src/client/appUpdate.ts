@@ -24,9 +24,16 @@ export function reloadOnNewVersion() {
     checking = true;
     try {
       const res = await fetch('/', { cache: 'no-store' });
-      const latest = res.ok ? buildOf(await res.text()) : null;
+      const html = res.ok ? await res.text() : '';
+      const latest = buildOf(html);
+      if (!latest || latest === current) return;
+      // Have the new files on the device first, so the reload can't stop at a blank page.
+      const files = [...new Set(html.match(/\/assets\/[^"'\s)]+/g))];
+      const got = await Promise.all(
+        files.map((f) => fetch(f).then((r) => (r.ok ? r.blob() : null)))
+      );
       // Not idle: the next time the app is reopened tries again.
-      if (latest && latest !== current && idle()) location.reload();
+      if (got.every(Boolean) && document.visibilityState === 'visible' && idle()) location.reload();
     } catch {
       // offline
     } finally {

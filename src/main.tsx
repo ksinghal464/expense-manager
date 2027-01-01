@@ -3,6 +3,7 @@ import './client/tokens.css';
 import './client/base.css';
 import './client/extra.css';
 import App from './client/App';
+import { CrashScreen } from './client/CrashScreen';
 import { reloadOnNewVersion } from './client/appUpdate';
 
 const root = document.getElementById('root');
@@ -30,7 +31,13 @@ window.setTimeout(() => {
   }
 }, 30_000);
 
-createRoot(root).render(<App />);
+// Without its styles the app is unusable; index.html is offering a reload instead.
+if (document.documentElement.dataset.boot !== 'failed')
+  createRoot(root).render(
+    <CrashScreen>
+      <App />
+    </CrashScreen>
+  );
 
 // Installable app + offline shell (public/sw.js). Production only, so the Vite
 // dev server never serves cached files.
